@@ -48,76 +48,88 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
   const gripStat = Math.min(100, Math.round(selectedWheel.gripBonus * 84));
 
   return (
-    <div className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-[940px] flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-10">
-        <div className="pointer-events-auto w-full max-w-[400px] max-h-[88vh] bg-slate-950/92 border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden shrink-0">
+    <div className="fixed inset-0 z-30 pointer-events-none flex items-end lg:items-center justify-center p-2.5 sm:p-4 lg:p-6">
+      {/* Mobile floating toggle in upper open showcase stage */}
+      <button
+        type="button"
+        onClick={onToggleShowRider}
+        className="lg:hidden pointer-events-auto fixed top-3 right-3 z-30 px-3 py-1.5 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg shadow-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+      >
+        {showRider ? <EyeOff className="w-3.5 h-3.5 text-amber-400" /> : <Eye className="w-3.5 h-3.5 text-emerald-400" />}
+        {showRider ? 'Solo bici' : 'Ver ciclista'}
+      </button>
+
+      <div className="w-full max-w-[940px] flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-10">
+        <div className="pointer-events-auto w-full max-w-[420px] lg:max-w-[400px] max-h-[53dvh] lg:max-h-[88vh] bg-slate-950/92 border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden shrink-0">
           {/* Title Branding */}
-          <div className="px-6 pt-5 pb-4 border-b border-white/10">
-          <div className="text-xs font-medium text-amber-400 tracking-wide">
-            Circuito Cerrado · Terrazas y Montaña
+          <div className="px-4 pt-3 pb-2.5 lg:px-6 lg:pt-5 lg:pb-4 border-b border-white/10 flex items-baseline justify-between gap-3 lg:block">
+            <div>
+              <div className="text-[11px] lg:text-xs font-medium text-amber-400 tracking-wide">
+                Circuito Cerrado · Terrazas y Montaña
+              </div>
+              <h1 className="text-2xl lg:text-4xl font-bold font-display tracking-tight text-white mt-0.5 lg:mt-1">
+                LA FUGA
+              </h1>
+            </div>
+            <p className="text-[11px] lg:text-xs text-slate-400 lg:mt-1 truncate max-w-[140px] lg:max-w-none">
+              {city.name}
+            </p>
           </div>
-          <h1 className="text-4xl font-bold font-display tracking-tight text-white mt-1">
-            LA FUGA
-          </h1>
-          <p className="text-xs text-slate-400 mt-1 truncate">
-            {city.name}
-          </p>
-        </div>
 
-        {/* Segmented Navigation Tabs */}
-        <div className="grid grid-cols-4 gap-1 p-2 bg-slate-900/90 border-b border-white/10">
-          <button
-            type="button"
-            onClick={() => setActiveTab('play')}
-            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors flex flex-col items-center gap-1 whitespace-nowrap ${
-              activeTab === 'play'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-300 hover:bg-white/5 hover:text-white'
-            }`}
-          >
-            <Play className="w-3.5 h-3.5" />
-            Jugar
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('rider')}
-            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors flex flex-col items-center gap-1 whitespace-nowrap ${
-              activeTab === 'rider'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-300 hover:bg-white/5 hover:text-white'
-            }`}
-          >
-            <User className="w-3.5 h-3.5" />
-            Personaje
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('bike')}
-            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors flex flex-col items-center gap-1 whitespace-nowrap ${
-              activeTab === 'bike'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-300 hover:bg-white/5 hover:text-white'
-            }`}
-          >
-            <Bike className="w-3.5 h-3.5" />
-            Bicicleta
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('mods')}
-            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors flex flex-col items-center gap-1 whitespace-nowrap ${
-              activeTab === 'mods'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-300 hover:bg-white/5 hover:text-white'
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            Piezas
-          </button>
-        </div>
+          {/* Segmented Navigation Tabs */}
+          <div className="grid grid-cols-4 gap-1 p-1.5 lg:p-2 bg-slate-900/90 border-b border-white/10">
+            <button
+              type="button"
+              onClick={() => setActiveTab('play')}
+              className={`py-1.5 lg:py-2 px-1.5 lg:px-2 rounded-lg text-[11px] lg:text-xs font-semibold transition-colors flex flex-col items-center gap-0.5 lg:gap-1 whitespace-nowrap ${
+                activeTab === 'play'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5" />
+              Jugar
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('rider')}
+              className={`py-1.5 lg:py-2 px-1.5 lg:px-2 rounded-lg text-[11px] lg:text-xs font-semibold transition-colors flex flex-col items-center gap-0.5 lg:gap-1 whitespace-nowrap ${
+                activeTab === 'rider'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              Personaje
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('bike')}
+              className={`py-1.5 lg:py-2 px-1.5 lg:px-2 rounded-lg text-[11px] lg:text-xs font-semibold transition-colors flex flex-col items-center gap-0.5 lg:gap-1 whitespace-nowrap ${
+                activeTab === 'bike'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Bike className="w-3.5 h-3.5" />
+              Bicicleta
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('mods')}
+              className={`py-1.5 lg:py-2 px-1.5 lg:px-2 rounded-lg text-[11px] lg:text-xs font-semibold transition-colors flex flex-col items-center gap-0.5 lg:gap-1 whitespace-nowrap ${
+                activeTab === 'mods'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              Piezas
+            </button>
+          </div>
 
-        {/* Tab Content */}
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+          {/* Tab Content */}
+          <div className="p-4 lg:p-6 overflow-y-auto space-y-3.5 lg:space-y-5 flex-1">
           {activeTab === 'play' && (
             <div className="space-y-5">
               <div className="space-y-1.5">
@@ -357,20 +369,11 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
 
         {/* Footer CTA inside non-play tabs */}
         {activeTab !== 'play' && (
-          <div className="px-6 py-3.5 border-t border-white/10 bg-slate-900/70 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onToggleShowRider}
-              className="lg:hidden py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 font-medium text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-              title={showRider ? 'Ver solo bicicleta' : 'Ver con ciclista'}
-            >
-              {showRider ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              {showRider ? 'Solo bici' : 'Ciclista'}
-            </button>
+          <div className="px-4 py-2.5 lg:px-6 lg:py-3.5 border-t border-white/10 bg-slate-900/70 flex items-center gap-2">
             <button
               type="button"
               onClick={onStartRace}
-              className="flex-1 py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+              className="flex-1 py-2 lg:py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               Jugar Circuito

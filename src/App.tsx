@@ -113,7 +113,11 @@ export default function App() {
 
   useEffect(() => {
     const isCoarse = window.matchMedia?.('(pointer: coarse)').matches;
-    if (isCoarse) setShowTouchControls(true);
+    const isNarrow = window.innerWidth < 768;
+    if (isCoarse || isNarrow) {
+      setShowTouchControls(true);
+      setDockOpen(false);
+    }
     return () => {
       audioEngine.dispose();
     };
@@ -231,190 +235,192 @@ export default function App() {
         />
       )}
 
-      {/* Top-Left Telemetry HUD */}
+      {/* Responsive Top HUD: Stacked cleanly on mobile (no overlap), left/right split on sm+ */}
       {!inMenu && (
-      <div className="pointer-events-none fixed top-4 left-4 z-20 flex flex-col gap-2.5 max-w-[calc(100vw-2rem)] sm:max-w-md">
-        <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-4 py-3 shadow-xl">
-          <div className="flex items-baseline justify-between gap-4">
-            <div>
-              <h1 className="text-sm font-semibold font-display text-white tracking-tight">
-                {city.name}
-              </h1>
-              <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 truncate max-w-[240px]">
-                <span>{telemetry.activeRoadName}</span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{telemetry.altitudeMeters} m</span>
-              </div>
-            </div>
+      <div className="pointer-events-none fixed top-2.5 inset-x-2.5 sm:top-4 sm:inset-x-4 z-20 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
+        {/* Top Action Controls (+ Desktop Minimap) — Row 1 on mobile, Right side on desktop */}
+        <div className="order-1 sm:order-2 flex flex-col items-stretch sm:items-end gap-3 shrink-0">
+          <div className="pointer-events-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setInMenu(true)}
+              className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              title="Volver al Menú de LA FUGA"
+            >
+              <Home className="w-3.5 h-3.5 text-amber-400" />
+              Menú
+            </button>
 
-            <div className="text-right">
-              <div className="text-3xl font-bold font-display tabular-nums leading-none text-white">
-                {telemetry.speedKmh}
-                <span className="text-xs font-medium text-slate-400 ml-1">km/h</span>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setCityModalOpen(true)}
+              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs rounded-lg shadow-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Ciudad</span>
+              <span className="hidden sm:inline">Cambiar Ciudad</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleCamera}
+              className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              title="Cambiar cámara (C)"
+            >
+              <Camera className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">{cameraLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleTimeOfDay}
+              className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              title="Cambiar iluminación"
+            >
+              {timeOfDay === 'morning' ? (
+                <Sun className="w-3.5 h-3.5 text-amber-300" />
+              ) : timeOfDay === 'sunset' ? (
+                <Sunset className="w-3.5 h-3.5 text-orange-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-indigo-300" />
+              )}
+              <span className="hidden md:inline">{timeLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="p-1.5 sm:p-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 rounded-lg transition-colors shrink-0"
+              aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
+              title={muted ? 'Activar audio' : 'Silenciar audio'}
+            >
+              {muted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+            </button>
           </div>
 
-          <div className="mt-2.5 pt-2.5 border-t border-white/10 flex items-center justify-between gap-4 text-xs tabular-nums">
-            <div className="flex items-center gap-3 text-slate-300">
-              <span>
-                Pendiente{' '}
-                <strong
-                  className={
-                    telemetry.slopePercent >= 5
-                      ? 'text-amber-400'
-                      : telemetry.slopePercent <= -4
-                      ? 'text-emerald-400'
-                      : 'text-white'
-                  }
-                >
-                  {telemetry.slopePercent > 0 ? `+${telemetry.slopePercent}%` : `${telemetry.slopePercent}%`}
-                </strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                /
-              </span>
-              <span>
-                Marcha <strong className="text-amber-400 font-mono">{telemetry.gear}</strong>
-              </span>
-            </div>
-            <div className="text-slate-300 font-mono">
-              {telemetry.distanceMeters} m
-            </div>
+          {/* Real-time OSM Radar Minimap (desktop / tablet) */}
+          <div className="pointer-events-auto hidden sm:block">
+            <Minimap
+              city={city}
+              playerX={telemetry.playerX}
+              playerZ={telemetry.playerZ}
+              heading={telemetry.heading}
+              currentCheckpointIndex={telemetry.currentCheckpointIndex}
+              circuitFinished={telemetry.circuitFinished}
+              gameMode={gameMode}
+            />
           </div>
         </div>
 
-        {/* Circuit Progress Strip */}
-        {gameMode === 'circuit' && (
-          <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-4 py-2.5 shadow-lg flex flex-col gap-2 text-xs tabular-nums">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2 min-w-0">
-                <Flag className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="text-slate-200 truncate">
-                  {telemetry.circuitFinished
-                    ? 'Circuito completado'
-                    : `Control ${telemetry.currentCheckpointIndex + 1}/${telemetry.totalCheckpoints} · ${distToNext} m`}
-                </span>
+        {/* Telemetry & Circuit Progress — Row 2 on mobile, Left side on desktop */}
+        <div className="order-2 sm:order-1 flex flex-col gap-1.5 sm:gap-2.5 w-full sm:w-auto sm:max-w-md min-w-0">
+          <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-2 sm:px-4 sm:py-3 shadow-xl">
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="text-xs sm:text-sm font-semibold font-display text-white tracking-tight truncate">
+                  {city.name}
+                </h1>
+                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">
+                  <span className="truncate">{telemetry.activeRoadName}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums shrink-0">{telemetry.altitudeMeters} m</span>
+                </div>
               </div>
-              <span className="font-mono font-semibold text-white shrink-0">
-                {formatClock(telemetry.elapsedSeconds)}
-              </span>
+
+              <div className="text-right shrink-0">
+                <div className="text-2xl sm:text-3xl font-bold font-display tabular-nums leading-none text-white">
+                  {telemetry.speedKmh}
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-400 ml-1">km/h</span>
+                </div>
+              </div>
             </div>
-            {circuitElevationSvg && (
-              <div className="flex items-center gap-2 pt-1 border-t border-white/10">
-                <span className="text-[10px] text-slate-400 shrink-0 font-mono">
-                  {circuitElevationSvg.minAbs}–{circuitElevationSvg.maxAbs}m
+
+            <div className="mt-1.5 pt-1.5 sm:mt-2.5 sm:pt-2.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] sm:text-xs tabular-nums">
+              <div className="flex items-center gap-2 sm:gap-3 text-slate-300">
+                <span>
+                  Pend.{' '}
+                  <strong
+                    className={
+                      telemetry.slopePercent >= 5
+                        ? 'text-amber-400'
+                        : telemetry.slopePercent <= -4
+                        ? 'text-emerald-400'
+                        : 'text-white'
+                    }
+                  >
+                    {telemetry.slopePercent > 0 ? `+${telemetry.slopePercent}%` : `${telemetry.slopePercent}%`}
+                  </strong>
                 </span>
-                <svg
-                  viewBox={`0 0 ${circuitElevationSvg.w} ${circuitElevationSvg.h}`}
-                  className="w-full h-6 overflow-visible"
-                  aria-hidden="true"
-                >
-                  <path d={circuitElevationSvg.areaD} fill="rgba(14, 165, 233, 0.25)" />
-                  <path
-                    d={circuitElevationSvg.lineD}
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="1.6"
-                  />
-                  {(() => {
-                    const ratio =
-                      telemetry.currentCheckpointIndex /
-                      Math.max(1, telemetry.totalCheckpoints - 1);
-                    const idx = Math.min(
-                      circuitElevationSvg.coords.length - 1,
-                      Math.round(ratio * (circuitElevationSvg.coords.length - 1))
-                    );
-                    const pt = circuitElevationSvg.coords[idx];
-                    return <circle cx={pt.x} cy={pt.y} r="3" fill="#f59e0b" />;
-                  })()}
-                </svg>
+                <span aria-hidden="true" className="text-slate-600">
+                  /
+                </span>
+                <span>
+                  Marcha <strong className="text-amber-400 font-mono">{telemetry.gear}</strong>
+                </span>
               </div>
-            )}
+              <div className="text-slate-300 font-mono shrink-0">
+                {telemetry.distanceMeters} m
+              </div>
+            </div>
           </div>
-        )}
-      </div>
-      )}
 
-      {/* Top-Right Compact Controls & Minimap */}
-      {!inMenu && (
-      <div className="pointer-events-none fixed top-4 right-4 z-20 flex flex-col items-end gap-3">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setInMenu(true)}
-            className="px-3 py-2 bg-slate-950/85 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            title="Volver al Menú de LA FUGA"
-          >
-            <Home className="w-3.5 h-3.5 text-amber-400" />
-            Menú
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCityModalOpen(true)}
-            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs rounded-lg shadow-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            Cambiar Ciudad
-          </button>
-
-          <button
-            type="button"
-            onClick={cycleCamera}
-            className="px-3 py-2 bg-slate-950/85 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            title="Cambiar cámara (C)"
-          >
-            <Camera className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden sm:inline">{cameraLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={cycleTimeOfDay}
-            className="px-3 py-2 bg-slate-950/85 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            title="Cambiar iluminación"
-          >
-            {timeOfDay === 'morning' ? (
-              <Sun className="w-3.5 h-3.5 text-amber-300" />
-            ) : timeOfDay === 'sunset' ? (
-              <Sunset className="w-3.5 h-3.5 text-orange-400" />
-            ) : (
-              <Moon className="w-3.5 h-3.5 text-indigo-300" />
-            )}
-            <span className="hidden md:inline">{timeLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleMute}
-            className="p-2 bg-slate-950/85 hover:bg-slate-900 text-slate-100 border border-white/15 rounded-lg transition-colors"
-            aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
-            title={muted ? 'Activar audio' : 'Silenciar audio'}
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
-          </button>
-        </div>
-
-        {/* Real-time OSM Radar Minimap */}
-        <div className="pointer-events-auto hidden sm:block">
-          <Minimap
-            city={city}
-            playerX={telemetry.playerX}
-            playerZ={telemetry.playerZ}
-            heading={telemetry.heading}
-            currentCheckpointIndex={telemetry.currentCheckpointIndex}
-            circuitFinished={telemetry.circuitFinished}
-            gameMode={gameMode}
-          />
+          {/* Circuit Progress Strip */}
+          {gameMode === 'circuit' && (
+            <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2.5 shadow-lg flex flex-col gap-2 text-[11px] sm:text-xs tabular-nums">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <Flag className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="text-slate-200 truncate">
+                    {telemetry.circuitFinished
+                      ? 'Circuito completado'
+                      : `Control ${telemetry.currentCheckpointIndex + 1}/${telemetry.totalCheckpoints} · ${distToNext} m`}
+                  </span>
+                </div>
+                <span className="font-mono font-semibold text-white shrink-0">
+                  {formatClock(telemetry.elapsedSeconds)}
+                </span>
+              </div>
+              {circuitElevationSvg && (
+                <div className="hidden sm:flex items-center gap-2 pt-1 border-t border-white/10">
+                  <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                    {circuitElevationSvg.minAbs}–{circuitElevationSvg.maxAbs}m
+                  </span>
+                  <svg
+                    viewBox={`0 0 ${circuitElevationSvg.w} ${circuitElevationSvg.h}`}
+                    className="w-full h-6 overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <path d={circuitElevationSvg.areaD} fill="rgba(14, 165, 233, 0.25)" />
+                    <path
+                      d={circuitElevationSvg.lineD}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="1.6"
+                    />
+                    {(() => {
+                      const ratio =
+                        telemetry.currentCheckpointIndex /
+                        Math.max(1, telemetry.totalCheckpoints - 1);
+                      const idx = Math.min(
+                        circuitElevationSvg.coords.length - 1,
+                        Math.round(ratio * (circuitElevationSvg.coords.length - 1))
+                      );
+                      const pt = circuitElevationSvg.coords[idx];
+                      return <circle cx={pt.x} cy={pt.y} r="3" fill="#f59e0b" />;
+                    })()}
+                  </svg>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
       )}
 
       {/* Circuit Complete Banner */}
       {!inMenu && telemetry.circuitFinished && (
-        <div className="fixed inset-x-0 top-24 z-30 flex justify-center px-4 pointer-events-none">
-          <div className="pointer-events-auto bg-slate-950/95 border border-emerald-400/50 rounded-xl px-6 py-4 shadow-2xl flex flex-col sm:flex-row items-center gap-5">
+        <div className="fixed inset-x-0 top-40 sm:top-24 z-30 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto bg-slate-950/95 border border-emerald-400/50 rounded-xl px-5 py-4 shadow-2xl flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
             <div>
               <h2 className="text-base font-semibold font-display text-emerald-300">
                 Meta Alcanzada en {city.name}
@@ -454,24 +460,32 @@ export default function App() {
 
       {/* Touch Controls for Mobile / Tablet */}
       {!inMenu && showTouchControls && (
-        <div className="fixed inset-x-4 bottom-24 z-20 flex items-end justify-between pointer-events-none">
+        <div
+          className={`fixed inset-x-3 sm:inset-x-4 z-20 flex items-end justify-between pointer-events-none transition-all duration-200 ${
+            dockOpen ? 'bottom-[82px] sm:bottom-24' : 'bottom-12 sm:bottom-14'
+          }`}
+        >
           <div className="pointer-events-auto flex gap-2">
             <button
               type="button"
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={() => setVirtualKey('left', true)}
               onPointerUp={() => setVirtualKey('left', false)}
+              onPointerCancel={() => setVirtualKey('left', false)}
               onPointerLeave={() => setVirtualKey('left', false)}
-              className="w-14 h-14 rounded-xl bg-slate-950/85 border border-white/20 text-white font-bold text-lg active:bg-amber-500 active:text-slate-950"
+              className="touch-none select-none w-16 h-14 rounded-xl bg-slate-950/85 border border-white/25 text-white font-bold text-xl active:bg-amber-500 active:text-slate-950 shadow-lg"
               aria-label="Girar izquierda"
             >
               ←
             </button>
             <button
               type="button"
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={() => setVirtualKey('right', true)}
               onPointerUp={() => setVirtualKey('right', false)}
+              onPointerCancel={() => setVirtualKey('right', false)}
               onPointerLeave={() => setVirtualKey('right', false)}
-              className="w-14 h-14 rounded-xl bg-slate-950/85 border border-white/20 text-white font-bold text-lg active:bg-amber-500 active:text-slate-950"
+              className="touch-none select-none w-16 h-14 rounded-xl bg-slate-950/85 border border-white/25 text-white font-bold text-xl active:bg-amber-500 active:text-slate-950 shadow-lg"
               aria-label="Girar derecha"
             >
               →
@@ -480,19 +494,23 @@ export default function App() {
           <div className="pointer-events-auto flex gap-2">
             <button
               type="button"
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={() => setVirtualKey('brake', true)}
               onPointerUp={() => setVirtualKey('brake', false)}
+              onPointerCancel={() => setVirtualKey('brake', false)}
               onPointerLeave={() => setVirtualKey('brake', false)}
-              className="px-4 h-14 rounded-xl bg-slate-950/85 border border-white/20 text-rose-300 font-semibold text-xs active:bg-rose-500 active:text-white"
+              className="touch-none select-none px-4 h-14 rounded-xl bg-slate-950/85 border border-white/25 text-rose-300 font-semibold text-xs active:bg-rose-500 active:text-white shadow-lg"
             >
               Freno
             </button>
             <button
               type="button"
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={() => setVirtualKey('forward', true)}
               onPointerUp={() => setVirtualKey('forward', false)}
+              onPointerCancel={() => setVirtualKey('forward', false)}
               onPointerLeave={() => setVirtualKey('forward', false)}
-              className="px-5 h-14 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs active:bg-amber-400"
+              className="touch-none select-none px-5 h-14 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs active:bg-amber-400 shadow-lg"
             >
               Pedalear
             </button>
@@ -503,10 +521,10 @@ export default function App() {
       {/* Collapsible Bottom Control Dock */}
       {!inMenu && (
       <div
-        className="fixed bottom-4 left-1/2 z-20 transition-transform duration-200"
+        className="fixed bottom-2 sm:bottom-4 left-1/2 z-20 transition-transform duration-200"
         style={{
-          transform: dockOpen ? 'translate(-50%, 0)' : 'translate(-50%, calc(100% - 34px))',
-          maxWidth: 'min(900px, 94vw)',
+          transform: dockOpen ? 'translate(-50%, 0)' : 'translate(-50%, calc(100% - 30px))',
+          maxWidth: 'min(900px, 95vw)',
           width: 'max-content',
         }}
       >
@@ -514,24 +532,24 @@ export default function App() {
           <button
             type="button"
             onClick={toggleDock}
-            className="px-3 py-1 bg-slate-950/90 border border-b-0 border-white/15 rounded-t-lg text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1"
+            className="px-3 py-1 bg-slate-950/90 border border-b-0 border-white/15 rounded-t-lg text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap"
           >
             {dockOpen ? (
               <>
-                <ChevronDown className="w-3.5 h-3.5" /> Ocultar barra (H)
+                <ChevronDown className="w-3.5 h-3.5" /> Ocultar barra <span className="hidden sm:inline">(H)</span>
               </>
             ) : (
               <>
-                <ChevronUp className="w-3.5 h-3.5" /> Mostrar controles (H)
+                <ChevronUp className="w-3.5 h-3.5" /> Marchas y Opciones <span className="hidden sm:inline">(H)</span>
               </>
             )}
           </button>
         </div>
 
-        <div className="bg-slate-950/90 border border-white/15 rounded-xl px-4 py-2.5 shadow-2xl flex flex-wrap items-center justify-center gap-4">
+        <div className="bg-slate-950/92 border border-white/15 rounded-xl px-2.5 py-1.5 sm:px-4 sm:py-2.5 shadow-2xl flex items-center justify-start sm:justify-center gap-2.5 sm:gap-4 overflow-x-auto max-w-[95vw]">
           {/* Gear Shifter */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-400 mr-1">Marcha</span>
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <span className="text-[11px] sm:text-xs text-slate-400 mr-0.5 hidden sm:inline">Marcha</span>
             <button
               type="button"
               onClick={() => {
@@ -543,7 +561,7 @@ export default function App() {
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
-            <span className="w-6 text-center font-mono font-bold text-sm text-amber-400 tabular-nums">
+            <span className="w-5 sm:w-6 text-center font-mono font-bold text-xs sm:text-sm text-amber-400 tabular-nums">
               {telemetry.gear}
             </span>
             <button
@@ -559,12 +577,12 @@ export default function App() {
             </button>
           </div>
 
-          <div className="h-5 w-px bg-white/10 hidden sm:block" />
+          <div className="h-5 w-px bg-white/10 shrink-0" />
 
           {/* Stamina Bar */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400">Energía</span>
-            <div className="w-20 h-2 bg-slate-800 rounded-full overflow-hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="text-[11px] sm:text-xs text-slate-400 hidden sm:inline">Energía</span>
+            <div className="w-14 sm:w-20 h-2 bg-slate-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-400 transition-all duration-100"
                 style={{ width: `${telemetry.stamina}%` }}
@@ -572,23 +590,23 @@ export default function App() {
             </div>
           </div>
 
-          <div className="h-5 w-px bg-white/10 hidden sm:block" />
+          <div className="h-5 w-px bg-white/10 shrink-0" />
 
           {/* Quick Actions */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => audioEngine.ringBell()}
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
               title="Timbre (B)"
             >
               <Bell className="w-3.5 h-3.5 text-amber-400" />
-              Timbre
+              <span className="hidden sm:inline">Timbre</span>
             </button>
             <button
               type="button"
               onClick={handleRecoverToRoad}
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
               title="Volver a la calle más cercana (R)"
             >
               <RotateCcw className="w-3.5 h-3.5 text-sky-400" />
@@ -597,14 +615,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowTouchControls((v) => !v)}
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              {showTouchControls ? 'Ocultar Táctil' : 'Controles Táctiles'}
+              {showTouchControls ? 'Ocultar Táctil' : 'Táctil'}
             </button>
           </div>
 
           {/* Concise Keyboard Guide */}
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 pl-2 border-l border-white/10">
+          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 pl-2 border-l border-white/10 shrink-0">
             <span>W/A/S/D o Flechas</span>
             <span aria-hidden="true">·</span>
             <span>Espacio Freno</span>

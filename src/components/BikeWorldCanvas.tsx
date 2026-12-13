@@ -519,22 +519,34 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       const speedKmh = Math.abs(st.speed) * 3.6;
 
       if (menuOpen) {
-        // Pulled-back turntable orbit so the rider & bicycle appear smaller beside the centered menu
+        const isCompactMobile = camera.aspect < 1.15 || window.innerWidth < 1024;
         const orbitAngle = st.heading + elapsed * 0.34 + 0.68;
-        const orbitDist = 4.7;
+        const orbitDist = isCompactMobile
+          ? camera.aspect < 0.72
+            ? 5.35
+            : 4.75
+          : 4.7;
         const rawX = st.x + Math.sin(orbitAngle) * orbitDist;
         const rawZ = st.z + Math.cos(orbitAngle) * orbitDist;
         const groundAtCam = sampleGroundHeight(currentCity.elevation, rawX, rawZ);
-        _camTargetPos.set(rawX, Math.max(st.y + 1.72, groundAtCam + 1.05), rawZ);
+        const camY = isCompactMobile
+          ? Math.max(st.y + 1.55, groundAtCam + 1.0)
+          : Math.max(st.y + 1.72, groundAtCam + 1.05);
+        _camTargetPos.set(rawX, camY, rawZ);
 
         camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 6.5, dt);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 6.5, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 6.5, dt);
 
-        _menuForward.set(st.x - camera.position.x, 0, st.z - camera.position.z).normalize();
-        _menuRight.crossVectors(_menuForward, _upVec).normalize();
-        // Shift lookAt left so the bike centers cleanly inside the open right showcase stage
-        _camLookAt.set(st.x, st.y + 0.85, st.z).addScaledVector(_menuRight, -0.78);
+        if (isCompactMobile) {
+          // On phone/portrait, look slightly below the bike so the bike frames in the open top half above the menu
+          _camLookAt.set(st.x, st.y + 0.14, st.z);
+        } else {
+          _menuForward.set(st.x - camera.position.x, 0, st.z - camera.position.z).normalize();
+          _menuRight.crossVectors(_menuForward, _upVec).normalize();
+          // Shift lookAt left so the bike centers cleanly inside the open right showcase stage on desktop
+          _camLookAt.set(st.x, st.y + 0.85, st.z).addScaledVector(_menuRight, -0.78);
+        }
         camera.lookAt(_camLookAt);
       } else if (camMode === 'first-person') {
         refs.bikeRig.firstPersonAnchor.getWorldPosition(_fpWorldPos);
@@ -577,7 +589,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
       // Subtle dynamic FOV expansion at high speed
       const targetFov = menuOpen
-        ? 45
+        ? camera.aspect < 1.15
+          ? 47
+          : 45
         : camMode === 'first-person'
         ? 74 + Math.min(10, speedKmh * 0.16)
         : 62 + Math.min(12, speedKmh * 0.18);
