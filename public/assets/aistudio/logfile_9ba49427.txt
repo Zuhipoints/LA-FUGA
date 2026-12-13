@@ -1,0 +1,46 @@
+Log for creating 3D model tile(s) for  V4_1_-66.94_10.42 
+ 
+DEM_name = JAXA/ALOS/AW3D30/V4_1 
+trlat = 10.427937166838104 
+trlon = -66.93501936632535 
+bllat = 10.41879466254286 
+bllon = -66.95023285585782 
+printres = 0.4 
+ntilesx = 1 
+ntilesy = 1 
+tilewidth = 100.0 
+basethick = 1 
+zscale = 1.0 
+fileformat = STLb 
+no_bottom = False 
+unprojected = False 
+no_normals = True 
+
+process started: 19:49:14.525096 
+
+Region (lat/lon):
+   10.427937166838104 -66.93501936632535 (top right)
+   10.41879466254286 -66.95023285585782 (bottom left) 
+center at [-66.94262611109158, 10.423365914690482], UTM20N, EPSG:32620 
+lon/lat size in degrees: [0.015213489532470703, 0.009142504295244436] 
+Earth Engine raster: JAXA/ALOS/AW3D30/V4_1 
+URL for geotiff is:  https://earthengine.googleapis.com/v1/projects/touchterrainstandalone2022/thumbnails/ea198ff53114f175f27b1ab4259bf944-c822e3519be78200d0891d5b4cf0cad9:getPixels 
+ geotiff size: 0.023741722106933594 Mb 
+ cell size 6.6631697649214106 m, upper left corner (x/y):  67311.34096523609 1155433.616255962 
+full (untiled) raster (height,width)  (156, 253) float64 elev. min/max: 935.0 1252.0 
+cell size: 6.6631697649214106 m  
+adjusted print res from the requested 0.4 mm to 0.3952569169960474 mm to ensure correct model dimensions 
+total model size in mm: 100.0 x 61.6600790513834 
+map scale is 1 : 16857.819505251166 
+Cells per tile (x/y) 253 x 156 
+using single-core only (multi-core is currently broken :( 
+
+1 x 1 tiles, tile size 100.00 x 61.66 mm
+ 
+tile 1 1 : height:  1.0 - 19.804329937288472 mm , file size: 4 Mb 
+
+total size for all tiles: 3.8 Mb 
+added full geotiff as V4_1_-66.94_10.42.tif 
+added histogram of elevation values as V4_1_-66.94_10.42_DEMandHistogram.png 
+
+processing finished: 19:49:16.251698 

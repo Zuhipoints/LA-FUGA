@@ -1,0 +1,207 @@
+export type BikeModelId = 'mtb-enduro' | 'ruta-aero' | 'gravel-terrazas' | 'downhill-pro';
+export type WheelTypeId = 'knobby-mtb' | 'gravel-mix' | 'aero-carbon' | 'slick-road';
+export type HandlebarTypeId = 'flat-trail' | 'drop-race' | 'riser-bmx' | 'flared-gravel';
+export type ForkTypeId = 'rigid-carbon' | 'xc-120' | 'double-crown';
+export type RiderId = 'mateo' | 'valeria' | 'diego' | 'camila';
+
+export interface RiderPreset {
+  id: RiderId;
+  name: string;
+  role: string;
+  jerseyColor: string;
+  shortsColor: string;
+  skinColor: string;
+  helmetColor: string;
+  visorColor: string;
+  helmetStyle: 'enduro' | 'aero' | 'urban' | 'fullface';
+}
+
+export interface BikeModelPreset {
+  id: BikeModelId;
+  name: string;
+  summary: string;
+  defaultWheel: WheelTypeId;
+  defaultHandlebar: HandlebarTypeId;
+  defaultFork: ForkTypeId;
+  tireRadius: number;
+  tubeScale: number;
+  speedBonus: number;
+  climbBonus: number;
+}
+
+export interface PaintFinish {
+  id: string;
+  name: string;
+  hex: string;
+  metalness: number;
+  roughness: number;
+}
+
+export interface WheelOption {
+  id: WheelTypeId;
+  name: string;
+  tireThickness: number;
+  deepRim: boolean;
+  spokeCount: number;
+  gripBonus: number;
+}
+
+export interface HandlebarOption {
+  id: HandlebarTypeId;
+  name: string;
+  width: number;
+  rise: number;
+  isDrop: boolean;
+}
+
+export interface ForkOption {
+  id: ForkTypeId;
+  name: string;
+  isSuspension: boolean;
+  isDoubleCrown: boolean;
+}
+
+export interface PlayerLoadout {
+  riderId: RiderId;
+  bikeModelId: BikeModelId;
+  paintId: string;
+  wheelId: WheelTypeId;
+  handlebarId: HandlebarTypeId;
+  forkId: ForkTypeId;
+}
+
+export const RIDER_PRESETS: RiderPreset[] = [
+  {
+    id: 'mateo',
+    name: 'Mateo Rojas',
+    role: 'Especialista en Terrazas',
+    jerseyColor: '#0ea5e9',
+    shortsColor: '#0f172a',
+    skinColor: '#d99b78',
+    helmetColor: '#f8fafc',
+    visorColor: '#0f172a',
+    helmetStyle: 'enduro',
+  },
+  {
+    id: 'valeria',
+    name: 'Valeria Silva',
+    role: 'Escaladora de Montaña',
+    jerseyColor: '#f43f5e',
+    shortsColor: '#111827',
+    skinColor: '#e5b293',
+    helmetColor: '#fef08a',
+    visorColor: '#1e293b',
+    helmetStyle: 'aero',
+  },
+  {
+    id: 'diego',
+    name: 'Diego Méndez',
+    role: 'Descenso Panamericana',
+    jerseyColor: '#10b981',
+    shortsColor: '#0f172a',
+    skinColor: '#b97c5b',
+    helmetColor: '#1e293b',
+    visorColor: '#f59e0b',
+    helmetStyle: 'fullface',
+  },
+  {
+    id: 'camila',
+    name: 'Camila Vega',
+    role: 'Corredora Gravel',
+    jerseyColor: '#f59e0b',
+    shortsColor: '#1e293b',
+    skinColor: '#cf9370',
+    helmetColor: '#e2e8f0',
+    visorColor: '#0284c7',
+    helmetStyle: 'urban',
+  },
+];
+
+export const BIKE_MODELS: BikeModelPreset[] = [
+  {
+    id: 'mtb-enduro',
+    name: 'Enduro Trail 29',
+    summary: 'Equilibrada para subidas y curvas en terrazas de tierra',
+    defaultWheel: 'knobby-mtb',
+    defaultHandlebar: 'flat-trail',
+    defaultFork: 'xc-120',
+    tireRadius: 0.37,
+    tubeScale: 1.05,
+    speedBonus: 1.0,
+    climbBonus: 1.08,
+  },
+  {
+    id: 'ruta-aero',
+    name: 'Ruta Aero Carbon',
+    summary: 'Máxima velocidad punta en rectas y bajadas asfaltadas',
+    defaultWheel: 'aero-carbon',
+    defaultHandlebar: 'drop-race',
+    defaultFork: 'rigid-carbon',
+    tireRadius: 0.355,
+    tubeScale: 0.88,
+    speedBonus: 1.12,
+    climbBonus: 0.96,
+  },
+  {
+    id: 'gravel-terrazas',
+    name: 'Gravel Terrazas',
+    summary: 'Ágil en cambios de ritmo y transiciones asfalto-tierra',
+    defaultWheel: 'gravel-mix',
+    defaultHandlebar: 'flared-gravel',
+    defaultFork: 'rigid-carbon',
+    tireRadius: 0.36,
+    tubeScale: 0.95,
+    speedBonus: 1.06,
+    climbBonus: 1.04,
+  },
+  {
+    id: 'downhill-pro',
+    name: 'Downhill Pro DH',
+    summary: 'Chasis reforzado y máxima estabilidad en descensos rápidos',
+    defaultWheel: 'knobby-mtb',
+    defaultHandlebar: 'riser-bmx',
+    defaultFork: 'double-crown',
+    tireRadius: 0.38,
+    tubeScale: 1.22,
+    speedBonus: 1.04,
+    climbBonus: 0.92,
+  },
+];
+
+export const PAINT_FINISHES: PaintFinish[] = [
+  { id: 'amber', name: 'Ámbar Fuga', hex: '#f59e0b', metalness: 0.72, roughness: 0.22 },
+  { id: 'crimson', name: 'Rojo Rally', hex: '#dc2626', metalness: 0.68, roughness: 0.2 },
+  { id: 'carbon', name: 'Negro Carbono', hex: '#1e293b', metalness: 0.35, roughness: 0.45 },
+  { id: 'cobalt', name: 'Azul Eléctrico', hex: '#0284c7', metalness: 0.75, roughness: 0.18 },
+  { id: 'emerald', name: 'Verde Montaña', hex: '#059669', metalness: 0.65, roughness: 0.24 },
+  { id: 'titanium', name: 'Titanio Cepillado', hex: '#cbd5e1', metalness: 0.88, roughness: 0.18 },
+];
+
+export const WHEEL_OPTIONS: WheelOption[] = [
+  { id: 'knobby-mtb', name: 'Tacos MTB', tireThickness: 0.052, deepRim: false, spokeCount: 8, gripBonus: 1.06 },
+  { id: 'gravel-mix', name: 'Mixta Gravel', tireThickness: 0.042, deepRim: false, spokeCount: 10, gripBonus: 1.02 },
+  { id: 'aero-carbon', name: 'Aro Perfil Alto', tireThickness: 0.032, deepRim: true, spokeCount: 6, gripBonus: 0.97 },
+  { id: 'slick-road', name: 'Slick Ruta', tireThickness: 0.028, deepRim: false, spokeCount: 12, gripBonus: 0.95 },
+];
+
+export const HANDLEBAR_OPTIONS: HandlebarOption[] = [
+  { id: 'flat-trail', name: 'Recto Trail', width: 0.62, rise: 0.0, isDrop: false },
+  { id: 'drop-race', name: 'Drop Carrera', width: 0.46, rise: -0.04, isDrop: true },
+  { id: 'riser-bmx', name: 'Elevado DH', width: 0.68, rise: 0.07, isDrop: false },
+  { id: 'flared-gravel', name: 'Flared Gravel', width: 0.54, rise: -0.02, isDrop: true },
+];
+
+export const FORK_OPTIONS: ForkOption[] = [
+  { id: 'rigid-carbon', name: 'Rígida Carbono', isSuspension: false, isDoubleCrown: false },
+  { id: 'xc-120', name: 'Suspensión XC 120mm', isSuspension: true, isDoubleCrown: false },
+  { id: 'double-crown', name: 'Doble Pletina DH', isSuspension: true, isDoubleCrown: true },
+];
+
+export const DEFAULT_LOADOUT: PlayerLoadout = {
+  riderId: 'mateo',
+  bikeModelId: 'mtb-enduro',
+  paintId: 'amber',
+  wheelId: 'knobby-mtb',
+  handlebarId: 'flat-trail',
+  forkId: 'xc-120',
+};

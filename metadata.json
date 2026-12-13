@@ -1,0 +1,6 @@
+{
+  "name": "VeloTerra 3D — Ciclismo en Ciudades Reales",
+  "description": "Juego de bicicletas en 3D para navegador basado en calles, edificios y relieves de terreno reales de cualquier ciudad o ubicación.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

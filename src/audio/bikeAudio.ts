@@ -1,0 +1,164 @@
+export class BikeAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private muted = false;
+  private lastFreehubTick = 0;
+  private initialized = false;
+
+  public setMuted(muted: boolean) {
+    this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.35, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public unlock() {
+    if (this.initialized) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      return;
+    }
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    this.ctx = new AudioCtx();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = this.muted ? 0 : 0.35;
+    this.masterGain.connect(this.ctx.destination);
+
+    // Procedural wind noise buffer
+    const bufferSize = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+
+    this.windFilter = this.ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 320;
+    this.windFilter.Q.value = 0.8;
+
+    this.windGain = this.ctx.createGain();
+    this.windGain.gain.value = 0;
+
+    noise.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.masterGain);
+    noise.start();
+
+    this.initialized = true;
+  }
+
+  public update(speedMs: number, isPedaling: boolean, onRoad: boolean) {
+    if (!this.initialized || !this.ctx || !this.windGain || !this.windFilter || this.muted) return;
+    if (this.ctx.state !== 'running') return;
+
+    const absSpeed = Math.abs(speedMs);
+    const now = this.ctx.currentTime;
+
+    // Wind rush above 4 m/s (~14 km/h)
+    const windLevel = Math.max(0, Math.min(0.24, (absSpeed - 3.5) * 0.012));
+    const rumbleBoost = !onRoad && absSpeed > 1 ? 0.06 : 0;
+    this.windGain.gain.setTargetAtTime(windLevel + rumbleBoost, now, 0.08);
+    this.windFilter.frequency.setTargetAtTime(220 + absSpeed * 48, now, 0.08);
+
+    // Classic bicycle freehub clicks when coasting!
+    if (!isPedaling && absSpeed > 1.8) {
+      const clickInterval = Math.max(0.025, 0.22 / absSpeed);
+      if (now - this.lastFreehubTick >= clickInterval) {
+        this.lastFreehubTick = now;
+        this.triggerFreehubClick(now);
+      }
+    }
+  }
+
+  private triggerFreehubClick(time: number) {
+    if (!this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1750, time);
+    osc.frequency.exponentialRampToValueAtTime(620, time + 0.012);
+
+    gain.gain.setValueAtTime(0.055, time);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.015);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.018);
+  }
+
+  public ringBell() {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    const playDing = (start: number, freq: number) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc1 = this.ctx.createOscillator();
+      const osc2 = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc1.type = 'sine';
+      osc2.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, start);
+      osc2.frequency.setValueAtTime(freq * 2.01, start);
+
+      gain.gain.setValueAtTime(0.22, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc1.start(start);
+      osc2.start(start);
+      osc1.stop(start + 0.58);
+      osc2.stop(start + 0.58);
+    };
+
+    playDing(now, 1980);
+    playDing(now + 0.14, 2120);
+  }
+
+  public playCheckpoint(isFinal: boolean) {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = isFinal ? [523.25, 659.25, 783.99, 1046.5] : [587.33, 880];
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.075;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.38);
+    });
+  }
+
+  public dispose() {
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+    this.initialized = false;
+  }
+}
