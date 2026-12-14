@@ -101,4 +101,7 @@ export interface BikeTelemetry {
   playerZ: number;
   heading: number;
   activeRoadName: string;
+  driftIntensity: number;
+  crashed: boolean;
+  crashReason: string | null;
 }

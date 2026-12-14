@@ -8,6 +8,7 @@ export interface RiderPreset {
   id: RiderId;
   name: string;
   role: string;
+  priceCoins: number;
   jerseyColor: string;
   shortsColor: string;
   skinColor: string;
@@ -20,6 +21,7 @@ export interface BikeModelPreset {
   id: BikeModelId;
   name: string;
   summary: string;
+  priceCoins: number;
   defaultWheel: WheelTypeId;
   defaultHandlebar: HandlebarTypeId;
   defaultFork: ForkTypeId;
@@ -32,6 +34,7 @@ export interface BikeModelPreset {
 export interface PaintFinish {
   id: string;
   name: string;
+  priceCoins: number;
   hex: string;
   metalness: number;
   roughness: number;
@@ -40,6 +43,7 @@ export interface PaintFinish {
 export interface WheelOption {
   id: WheelTypeId;
   name: string;
+  priceCoins: number;
   tireThickness: number;
   deepRim: boolean;
   spokeCount: number;
@@ -49,6 +53,7 @@ export interface WheelOption {
 export interface HandlebarOption {
   id: HandlebarTypeId;
   name: string;
+  priceCoins: number;
   width: number;
   rise: number;
   isDrop: boolean;
@@ -57,6 +62,7 @@ export interface HandlebarOption {
 export interface ForkOption {
   id: ForkTypeId;
   name: string;
+  priceCoins: number;
   isSuspension: boolean;
   isDoubleCrown: boolean;
 }
@@ -75,6 +81,7 @@ export const RIDER_PRESETS: RiderPreset[] = [
     id: 'mateo',
     name: 'Mateo Rojas',
     role: 'Especialista en Terrazas',
+    priceCoins: 0,
     jerseyColor: '#0ea5e9',
     shortsColor: '#0f172a',
     skinColor: '#d99b78',
@@ -86,6 +93,7 @@ export const RIDER_PRESETS: RiderPreset[] = [
     id: 'valeria',
     name: 'Valeria Silva',
     role: 'Escaladora de Montaña',
+    priceCoins: 5000,
     jerseyColor: '#f43f5e',
     shortsColor: '#111827',
     skinColor: '#e5b293',
@@ -97,6 +105,7 @@ export const RIDER_PRESETS: RiderPreset[] = [
     id: 'diego',
     name: 'Diego Méndez',
     role: 'Descenso Panamericana',
+    priceCoins: 5000,
     jerseyColor: '#10b981',
     shortsColor: '#0f172a',
     skinColor: '#b97c5b',
@@ -108,6 +117,7 @@ export const RIDER_PRESETS: RiderPreset[] = [
     id: 'camila',
     name: 'Camila Vega',
     role: 'Corredora Gravel',
+    priceCoins: 5000,
     jerseyColor: '#f59e0b',
     shortsColor: '#1e293b',
     skinColor: '#cf9370',
@@ -122,6 +132,7 @@ export const BIKE_MODELS: BikeModelPreset[] = [
     id: 'mtb-enduro',
     name: 'Enduro Trail 29',
     summary: 'Equilibrada para subidas y curvas en terrazas de tierra',
+    priceCoins: 0,
     defaultWheel: 'knobby-mtb',
     defaultHandlebar: 'flat-trail',
     defaultFork: 'xc-120',
@@ -131,21 +142,10 @@ export const BIKE_MODELS: BikeModelPreset[] = [
     climbBonus: 1.08,
   },
   {
-    id: 'ruta-aero',
-    name: 'Ruta Aero Carbon',
-    summary: 'Máxima velocidad punta en rectas y bajadas asfaltadas',
-    defaultWheel: 'aero-carbon',
-    defaultHandlebar: 'drop-race',
-    defaultFork: 'rigid-carbon',
-    tireRadius: 0.355,
-    tubeScale: 0.88,
-    speedBonus: 1.12,
-    climbBonus: 0.96,
-  },
-  {
     id: 'gravel-terrazas',
     name: 'Gravel Terrazas',
     summary: 'Ágil en cambios de ritmo y transiciones asfalto-tierra',
+    priceCoins: 4500,
     defaultWheel: 'gravel-mix',
     defaultHandlebar: 'flared-gravel',
     defaultFork: 'rigid-carbon',
@@ -155,9 +155,23 @@ export const BIKE_MODELS: BikeModelPreset[] = [
     climbBonus: 1.04,
   },
   {
+    id: 'ruta-aero',
+    name: 'Ruta Aero Carbon',
+    summary: 'Máxima velocidad punta en rectas y bajadas asfaltadas',
+    priceCoins: 7500,
+    defaultWheel: 'aero-carbon',
+    defaultHandlebar: 'drop-race',
+    defaultFork: 'rigid-carbon',
+    tireRadius: 0.355,
+    tubeScale: 0.88,
+    speedBonus: 1.12,
+    climbBonus: 0.96,
+  },
+  {
     id: 'downhill-pro',
     name: 'Downhill Pro DH',
     summary: 'Chasis reforzado y máxima estabilidad en descensos rápidos',
+    priceCoins: 10500,
     defaultWheel: 'knobby-mtb',
     defaultHandlebar: 'riser-bmx',
     defaultFork: 'double-crown',
@@ -169,32 +183,32 @@ export const BIKE_MODELS: BikeModelPreset[] = [
 ];
 
 export const PAINT_FINISHES: PaintFinish[] = [
-  { id: 'amber', name: 'Ámbar Fuga', hex: '#f59e0b', metalness: 0.72, roughness: 0.22 },
-  { id: 'crimson', name: 'Rojo Rally', hex: '#dc2626', metalness: 0.68, roughness: 0.2 },
-  { id: 'carbon', name: 'Negro Carbono', hex: '#1e293b', metalness: 0.35, roughness: 0.45 },
-  { id: 'cobalt', name: 'Azul Eléctrico', hex: '#0284c7', metalness: 0.75, roughness: 0.18 },
-  { id: 'emerald', name: 'Verde Montaña', hex: '#059669', metalness: 0.65, roughness: 0.24 },
-  { id: 'titanium', name: 'Titanio Cepillado', hex: '#cbd5e1', metalness: 0.88, roughness: 0.18 },
+  { id: 'amber', name: 'Ámbar Fuga', priceCoins: 0, hex: '#f59e0b', metalness: 0.72, roughness: 0.22 },
+  { id: 'crimson', name: 'Rojo Rally', priceCoins: 800, hex: '#dc2626', metalness: 0.68, roughness: 0.2 },
+  { id: 'carbon', name: 'Negro Carbono', priceCoins: 1000, hex: '#1e293b', metalness: 0.35, roughness: 0.45 },
+  { id: 'cobalt', name: 'Azul Eléctrico', priceCoins: 1200, hex: '#0284c7', metalness: 0.75, roughness: 0.18 },
+  { id: 'emerald', name: 'Verde Montaña', priceCoins: 1400, hex: '#059669', metalness: 0.65, roughness: 0.24 },
+  { id: 'titanium', name: 'Titanio Cepillado', priceCoins: 2000, hex: '#cbd5e1', metalness: 0.88, roughness: 0.18 },
 ];
 
 export const WHEEL_OPTIONS: WheelOption[] = [
-  { id: 'knobby-mtb', name: 'Tacos MTB', tireThickness: 0.052, deepRim: false, spokeCount: 8, gripBonus: 1.06 },
-  { id: 'gravel-mix', name: 'Mixta Gravel', tireThickness: 0.042, deepRim: false, spokeCount: 10, gripBonus: 1.02 },
-  { id: 'aero-carbon', name: 'Aro Perfil Alto', tireThickness: 0.032, deepRim: true, spokeCount: 6, gripBonus: 0.97 },
-  { id: 'slick-road', name: 'Slick Ruta', tireThickness: 0.028, deepRim: false, spokeCount: 12, gripBonus: 0.95 },
+  { id: 'knobby-mtb', name: 'Tacos MTB', priceCoins: 0, tireThickness: 0.052, deepRim: false, spokeCount: 8, gripBonus: 1.06 },
+  { id: 'gravel-mix', name: 'Mixta Gravel', priceCoins: 1500, tireThickness: 0.042, deepRim: false, spokeCount: 10, gripBonus: 1.02 },
+  { id: 'slick-road', name: 'Slick Ruta', priceCoins: 2400, tireThickness: 0.028, deepRim: false, spokeCount: 12, gripBonus: 0.95 },
+  { id: 'aero-carbon', name: 'Aro Perfil Alto', priceCoins: 3800, tireThickness: 0.032, deepRim: true, spokeCount: 6, gripBonus: 0.97 },
 ];
 
 export const HANDLEBAR_OPTIONS: HandlebarOption[] = [
-  { id: 'flat-trail', name: 'Recto Trail', width: 0.62, rise: 0.0, isDrop: false },
-  { id: 'drop-race', name: 'Drop Carrera', width: 0.46, rise: -0.04, isDrop: true },
-  { id: 'riser-bmx', name: 'Elevado DH', width: 0.68, rise: 0.07, isDrop: false },
-  { id: 'flared-gravel', name: 'Flared Gravel', width: 0.54, rise: -0.02, isDrop: true },
+  { id: 'flat-trail', name: 'Recto Trail', priceCoins: 0, width: 0.62, rise: 0.0, isDrop: false },
+  { id: 'flared-gravel', name: 'Flared Gravel', priceCoins: 1200, width: 0.54, rise: -0.02, isDrop: true },
+  { id: 'riser-bmx', name: 'Elevado DH', priceCoins: 1800, width: 0.68, rise: 0.07, isDrop: false },
+  { id: 'drop-race', name: 'Drop Carrera', priceCoins: 2600, width: 0.46, rise: -0.04, isDrop: true },
 ];
 
 export const FORK_OPTIONS: ForkOption[] = [
-  { id: 'rigid-carbon', name: 'Rígida Carbono', isSuspension: false, isDoubleCrown: false },
-  { id: 'xc-120', name: 'Suspensión XC 120mm', isSuspension: true, isDoubleCrown: false },
-  { id: 'double-crown', name: 'Doble Pletina DH', isSuspension: true, isDoubleCrown: true },
+  { id: 'xc-120', name: 'Suspensión XC 120mm', priceCoins: 0, isSuspension: true, isDoubleCrown: false },
+  { id: 'rigid-carbon', name: 'Rígida Carbono', priceCoins: 1600, isSuspension: false, isDoubleCrown: false },
+  { id: 'double-crown', name: 'Doble Pletina DH', priceCoins: 4200, isSuspension: true, isDoubleCrown: true },
 ];
 
 export const DEFAULT_LOADOUT: PlayerLoadout = {

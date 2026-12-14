@@ -1,0 +1,1030 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
+import { DEFAULT_LOADOUT, type PlayerLoadout } from '../types/customization';
+import {
+  COIN_SHOP_PACKAGES,
+  getPrizeForPlacement,
+  INITIAL_USER_COINS,
+  MULTIPLAYER_ENTRY_COST,
+  type LeaderboardEntryDoc,
+  type MatchPlayerDoc,
+  type MatchRoomDoc,
+  type PhaseSize,
+  type TeamId,
+  type UserProfileDoc,
+} from '../types/multiplayer';
+import type { CityWorldData } from '../types/city';
+import { sampleRideSurfaceHeight } from '../world/terrainMath';
+
+function sanitizeDisplayName(name: string | null | undefined): string {
+  const cleaned = (name || 'Ciclista').trim().slice(0, 60);
+  return cleaned.length > 0 ? cleaned : 'Ciclista';
+}
+
+function makeMatchId(): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `sala_${Date.now()}_${rand}`;
+}
+
+export function computeGridSpawn(
+  city: CityWorldData,
+  slotIndex: number
+): { x: number; y: number; z: number; heading: number } {
+  const heading = city.spawn.heading;
+  const fx = -Math.sin(heading);
+  const fz = -Math.cos(heading);
+  const rx = Math.cos(heading);
+  const rz = -Math.sin(heading);
+
+  const row = Math.floor(slotIndex / 3);
+  const col = (slotIndex % 3) - 1; // -1, 0, +1
+  const lateralOffset = col * 1.95;
+  // Place all 4 starting rows (0..11) cleanly on the start straight strictly behind the +14m SALIDA gate
+  const aheadOffset = 10.5 - row * 2.5;
+
+  const x = city.spawn.x + rx * lateralOffset + fx * aheadOffset;
+  const z = city.spawn.z + rz * lateralOffset + fz * aheadOffset;
+  const y = sampleRideSurfaceHeight(city.elevation, city.roads, x, z);
+  return { x, y, z, heading };
+}
+
+export function computeRandomizedSlotMap(
+  seedKey: string,
+  players: MatchPlayerDoc[]
+): Map<string, number> {
+  const active = [...players]
+    .filter((p) => !p.abandoned)
+    .sort((a, b) => a.uid.localeCompare(b.uid));
+  const indices = active.map((_, i) => i);
+
+  // Deterministic PRNG seeded by matchId so every client sees the exact same randomized grid
+  let h = 2166136261;
+  for (let i = 0; i < seedKey.length; i++) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const nextRand = () => {
+    h += 0x6d2b79f5;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    const tmp = indices[i];
+    indices[i] = indices[j];
+    indices[j] = tmp;
+  }
+
+  const map = new Map<string, number>();
+  active.forEach((p, idx) => {
+    map.set(p.uid, indices[idx]);
+  });
+  return map;
+}
+
+export async function signInWithGoogle(): Promise<User> {
+  const cred = await signInWithPopup(auth, googleProvider);
+  return cred.user;
+}
+
+export async function signOutUser(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as UserProfileDoc;
+    }
+
+    const now = serverTimestamp();
+    const initialDoc = {
+      uid: user.uid,
+      displayName: sanitizeDisplayName(user.displayName),
+      customName: '',
+      coins: INITIAL_USER_COINS,
+      unlockedRiders: [DEFAULT_LOADOUT.riderId],
+      unlockedBikes: [DEFAULT_LOADOUT.bikeModelId],
+      unlockedWheels: [DEFAULT_LOADOUT.wheelId],
+      unlockedHandlebars: [DEFAULT_LOADOUT.handlebarId],
+      unlockedForks: [DEFAULT_LOADOUT.forkId],
+      unlockedPaints: [DEFAULT_LOADOUT.paintId],
+      loadout: { ...DEFAULT_LOADOUT },
+      activeMatchId: '',
+      racesPlayed: 0,
+      racesWon: 0,
+      lastSoloClaimAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await setDoc(ref, initialDoc);
+    const createdSnap = await getDoc(ref);
+    return (createdSnap.data() ?? initialDoc) as UserProfileDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToUserProfile(
+  uid: string,
+  onData: (profile: UserProfileDoc | null) => void
+): Unsubscribe {
+  const path = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      onData(snap.exists() ? (snap.data() as UserProfileDoc) : null);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export type ShopCategory = 'rider' | 'bike' | 'wheel' | 'handlebar' | 'fork' | 'paint';
+
+export async function purchaseShopItem(
+  uid: string,
+  category: ShopCategory,
+  itemId: string,
+  priceCoins: number,
+  nextLoadout?: PlayerLoadout
+): Promise<void> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new Error('Perfil no encontrado.');
+      }
+      const data = snap.data() as UserProfileDoc;
+
+      const fieldMap: Record<ShopCategory, keyof UserProfileDoc> = {
+        rider: 'unlockedRiders',
+        bike: 'unlockedBikes',
+        wheel: 'unlockedWheels',
+        handlebar: 'unlockedHandlebars',
+        fork: 'unlockedForks',
+        paint: 'unlockedPaints',
+      };
+
+      const arrayField = fieldMap[category];
+      const currentList = [...(data[arrayField] as string[])];
+
+      if (currentList.includes(itemId)) {
+        if (nextLoadout) {
+          tx.update(ref, {
+            loadout: nextLoadout,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return;
+      }
+
+      if (data.coins < priceCoins) {
+        throw new Error('No tienes suficientes monedas de oro.');
+      }
+
+      currentList.push(itemId);
+
+      const updatePayload: Record<string, unknown> = {
+        coins: data.coins - priceCoins,
+        [arrayField]: currentList,
+        updatedAt: serverTimestamp(),
+      };
+      if (nextLoadout) {
+        updatePayload.loadout = nextLoadout;
+      }
+
+      tx.update(ref, updatePayload);
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('monedas')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveUserLoadout(uid: string, loadout: PlayerLoadout): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      loadout,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function purchasePrototypeCoinPack(
+  uid: string,
+  packageId: string
+): Promise<number> {
+  const pkg = COIN_SHOP_PACKAGES.find((p) => p.id === packageId);
+  if (!pkg) {
+    throw new Error('Paquete de monedas no válido.');
+  }
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new Error('Perfil no encontrado.');
+      }
+      const data = snap.data() as UserProfileDoc;
+      tx.update(ref, {
+        coins: data.coins + pkg.coins,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return pkg.coins;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimOrReleaseCustomName(
+  uid: string,
+  rawInput: string,
+  fallbackGoogleName: string
+): Promise<string> {
+  const trimmed = rawInput.trim();
+  const userRef = doc(db, 'users', uid);
+  const lbRef = doc(db, 'leaderboard', uid);
+
+  if (trimmed === '') {
+    const safeFallback = sanitizeDisplayName(fallbackGoogleName);
+    try {
+      await runTransaction(db, async (tx) => {
+        const userSnap = await tx.get(userRef);
+        const lbSnap = await tx.get(lbRef);
+        if (!userSnap.exists()) {
+          throw new Error('Perfil no encontrado.');
+        }
+        const userData = userSnap.data() as UserProfileDoc;
+        const oldCustom = userData.customName?.trim() || '';
+        const now = serverTimestamp();
+
+        if (oldCustom.length >= 3) {
+          tx.delete(doc(db, 'usernames', oldCustom.toLowerCase()));
+        }
+        tx.update(userRef, {
+          customName: '',
+          displayName: safeFallback,
+          updatedAt: now,
+        });
+        if (lbSnap.exists()) {
+          tx.update(lbRef, {
+            playerName: safeFallback,
+            updatedAt: now,
+          });
+        }
+      });
+      return '';
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+    }
+  }
+
+  if (!/^[a-zA-Z0-9]{3,20}$/.test(trimmed)) {
+    throw new Error('El nombre debe tener entre 3 y 20 caracteres (solo letras y números).');
+  }
+
+  const newKey = trimmed.toLowerCase();
+  const newNameRef = doc(db, 'usernames', newKey);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [userSnap, newNameSnap, lbSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(newNameRef),
+        tx.get(lbRef),
+      ]);
+
+      if (!userSnap.exists()) {
+        throw new Error('Perfil no encontrado.');
+      }
+      if (newNameSnap.exists()) {
+        const ownerUid = newNameSnap.data().ownerUid as string;
+        if (ownerUid !== uid) {
+          throw new Error('Este nombre ya está ocupado por otro jugador en la red.');
+        }
+      }
+
+      const userData = userSnap.data() as UserProfileDoc;
+      const oldCustom = userData.customName?.trim() || '';
+      const oldKey = oldCustom.length >= 3 ? oldCustom.toLowerCase() : '';
+      const now = serverTimestamp();
+
+      if (oldKey && oldKey !== newKey) {
+        tx.delete(doc(db, 'usernames', oldKey));
+      }
+
+      tx.set(newNameRef, {
+        normalizedName: newKey,
+        displayName: trimmed,
+        ownerUid: uid,
+        updatedAt: now,
+      });
+
+      tx.update(userRef, {
+        customName: trimmed,
+        displayName: trimmed,
+        updatedAt: now,
+      });
+
+      if (lbSnap.exists()) {
+        tx.update(lbRef, {
+          playerName: trimmed,
+          updatedAt: now,
+        });
+      }
+    });
+    return trimmed;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('ocupado')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `usernames/${newKey}`);
+  }
+}
+
+export async function submitLeaderboardRecord(
+  uid: string,
+  playerName: string,
+  timeSeconds: number,
+  distanceMeters: number,
+  bikeModelId: string
+): Promise<boolean> {
+  if (timeSeconds <= 5 || distanceMeters < 100) return false;
+  const ref = doc(db, 'leaderboard', uid);
+  const path = `leaderboard/${uid}`;
+
+  try {
+    let improved = false;
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const cleanName = sanitizeDisplayName(playerName);
+      const cleanTime = Number(timeSeconds.toFixed(2));
+      const cleanDist = Math.round(distanceMeters);
+      const now = serverTimestamp();
+
+      if (!snap.exists()) {
+        tx.set(ref, {
+          uid,
+          playerName: cleanName,
+          bestTimeSeconds: cleanTime,
+          bestDistanceMeters: cleanDist,
+          bikeModelId,
+          updatedAt: now,
+        });
+        improved = true;
+      } else {
+        const existing = snap.data() as LeaderboardEntryDoc;
+        if (cleanTime < existing.bestTimeSeconds) {
+          tx.update(ref, {
+            playerName: cleanName,
+            bestTimeSeconds: cleanTime,
+            bestDistanceMeters: cleanDist,
+            bikeModelId,
+            updatedAt: now,
+          });
+          improved = true;
+        }
+      }
+    });
+    return improved;
+  } catch (error) {
+    console.debug('Error saving leaderboard record:', path, error);
+    return false;
+  }
+}
+
+export function subscribeTopLeaderboard(
+  onData: (entries: LeaderboardEntryDoc[]) => void
+): Unsubscribe {
+  const path = 'leaderboard';
+  const q = query(
+    collection(db, path),
+    where('bestTimeSeconds', '>', 5),
+    orderBy('bestTimeSeconds', 'asc'),
+    limit(10)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => d.data() as LeaderboardEntryDoc));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+// Keep reference used for cleanup if needed
+void deleteDoc;
+
+export async function clearUserActiveMatch(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      activeMatchId: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function listWaitingMatches(): Promise<MatchRoomDoc[]> {
+  const path = 'matches';
+  try {
+    const q = query(
+      collection(db, path),
+      where('status', '==', 'waiting'),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as MatchRoomDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeWaitingMatches(
+  onData: (rooms: MatchRoomDoc[]) => void
+): Unsubscribe {
+  const path = 'matches';
+  const q = query(collection(db, path), where('status', '==', 'waiting'), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => d.data() as MatchRoomDoc));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createAndJoinMatchRoom(
+  uid: string,
+  displayName: string,
+  loadout: PlayerLoadout,
+  city: CityWorldData,
+  phaseSize: PhaseSize,
+  team: TeamId
+): Promise<string> {
+  const matchId = makeMatchId();
+  const matchPath = `matches/${matchId}`;
+  const matchRef = doc(db, 'matches', matchId);
+
+  try {
+    const now = serverTimestamp();
+    await setDoc(matchRef, {
+      id: matchId,
+      hostUid: uid,
+      cityId: city.id,
+      cityName: city.name.slice(0, 100),
+      phaseSize,
+      entryCost: MULTIPLAYER_ENTRY_COST,
+      status: 'waiting',
+      playerCount: 0,
+      readyCount: 0,
+      finishCount: 0,
+      winner1Uid: '',
+      winner1Name: '',
+      winner2Uid: '',
+      winner2Name: '',
+      winner3Uid: '',
+      winner3Name: '',
+      createdAt: now,
+      startedAt: now,
+      updatedAt: now,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, matchPath);
+  }
+
+  await joinMatchRoom(matchId, uid, displayName, loadout, team, city);
+  return matchId;
+}
+
+export async function joinMatchRoom(
+  matchId: string,
+  uid: string,
+  displayName: string,
+  loadout: PlayerLoadout,
+  team: TeamId,
+  city: CityWorldData
+): Promise<void> {
+  const matchRef = doc(db, 'matches', matchId);
+  const playerRef = doc(db, 'matches', matchId, 'players', uid);
+  const userRef = doc(db, 'users', uid);
+  const path = `matches/${matchId}/players/${uid}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const matchSnap = await tx.get(matchRef);
+      if (!matchSnap.exists()) {
+        throw new Error('La sala ya no existe.');
+      }
+      const match = matchSnap.data() as MatchRoomDoc;
+      if (match.status !== 'waiting') {
+        throw new Error('Esta carrera ya comenzó.');
+      }
+
+      const playerSnap = await tx.get(playerRef);
+      if (playerSnap.exists()) {
+        tx.update(userRef, {
+          activeMatchId: matchId,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+
+      if (match.playerCount >= match.phaseSize) {
+        throw new Error('La sala está llena.');
+      }
+
+      const slotIndex = match.playerCount;
+      const spawn = computeGridSpawn(city, slotIndex);
+      const now = serverTimestamp();
+
+      tx.set(playerRef, {
+        uid,
+        displayName: sanitizeDisplayName(displayName),
+        team,
+        slotIndex,
+        loadout,
+        ready: false,
+        entryPaid: false,
+        x: spawn.x,
+        y: spawn.y,
+        z: spawn.z,
+        heading: spawn.heading,
+        pitchAngle: 0,
+        speed: 0,
+        checkpointIndex: 0,
+        finished: false,
+        finishOrder: 0,
+        finishTimeSeconds: 0,
+        rewardClaimed: false,
+        abandoned: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      tx.update(matchRef, {
+        playerCount: match.playerCount + 1,
+        updatedAt: now,
+      });
+
+      tx.update(userRef, {
+        activeMatchId: matchId,
+        updatedAt: now,
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('sala') || error.message.includes('carrera'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function selectTeamInLobby(
+  matchId: string,
+  uid: string,
+  team: TeamId
+): Promise<void> {
+  const path = `matches/${matchId}/players/${uid}`;
+  try {
+    await updateDoc(doc(db, 'matches', matchId, 'players', uid), {
+      team,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function payEntryAndMarkReady(
+  matchId: string,
+  uid: string
+): Promise<{ started: boolean }> {
+  const matchRef = doc(db, 'matches', matchId);
+  const playerRef = doc(db, 'matches', matchId, 'players', uid);
+  const userRef = doc(db, 'users', uid);
+  const path = `matches/${matchId}/players/${uid}`;
+
+  try {
+    let started = false;
+    await runTransaction(db, async (tx) => {
+      const [matchSnap, playerSnap, userSnap] = await Promise.all([
+        tx.get(matchRef),
+        tx.get(playerRef),
+        tx.get(userRef),
+      ]);
+      if (!matchSnap.exists() || !playerSnap.exists() || !userSnap.exists()) {
+        throw new Error('No se encontró la sala o el perfil.');
+      }
+
+      const match = matchSnap.data() as MatchRoomDoc;
+      const player = playerSnap.data() as MatchPlayerDoc;
+      const user = userSnap.data() as UserProfileDoc;
+
+      if (match.status !== 'waiting') {
+        throw new Error('La partida ya inició.');
+      }
+      if (player.entryPaid && player.ready) {
+        return;
+      }
+      if (user.coins < MULTIPLAYER_ENTRY_COST) {
+        throw new Error('Necesitas al menos 1,000 monedas de oro para participar.');
+      }
+
+      const nextReady = match.readyCount + 1;
+      const shouldStart =
+        match.playerCount === match.phaseSize && nextReady === match.phaseSize;
+      started = shouldStart;
+
+      const now = serverTimestamp();
+
+      tx.update(userRef, {
+        coins: user.coins - MULTIPLAYER_ENTRY_COST,
+        activeMatchId: matchId,
+        racesPlayed: user.racesPlayed + 1,
+        updatedAt: now,
+      });
+
+      tx.update(playerRef, {
+        ready: true,
+        entryPaid: true,
+        updatedAt: now,
+      });
+
+      if (shouldStart) {
+        tx.update(matchRef, {
+          readyCount: nextReady,
+          status: 'racing',
+          startedAt: now,
+          updatedAt: now,
+        });
+      } else {
+        tx.update(matchRef, {
+          readyCount: nextReady,
+          updatedAt: now,
+        });
+      }
+    });
+    return { started };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('monedas')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function leaveWaitingRoom(matchId: string, uid: string): Promise<void> {
+  const matchRef = doc(db, 'matches', matchId);
+  const playerRef = doc(db, 'matches', matchId, 'players', uid);
+  const userRef = doc(db, 'users', uid);
+  const path = `matches/${matchId}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [matchSnap, playerSnap, userSnap] = await Promise.all([
+        tx.get(matchRef),
+        tx.get(playerRef),
+        tx.get(userRef),
+      ]);
+      if (!matchSnap.exists() || !playerSnap.exists() || !userSnap.exists()) return;
+      const match = matchSnap.data() as MatchRoomDoc;
+      const player = playerSnap.data() as MatchPlayerDoc;
+      const user = userSnap.data() as UserProfileDoc;
+
+      if (match.status !== 'waiting') return;
+
+      const now = serverTimestamp();
+      tx.delete(playerRef);
+      tx.update(matchRef, {
+        playerCount: Math.max(0, match.playerCount - 1),
+        readyCount: player.ready ? Math.max(0, match.readyCount - 1) : match.readyCount,
+        updatedAt: now,
+      });
+
+      if (player.entryPaid) {
+        tx.update(userRef, {
+          coins: user.coins + MULTIPLAYER_ENTRY_COST,
+          activeMatchId: '',
+          updatedAt: now,
+        });
+      } else {
+        tx.update(userRef, {
+          activeMatchId: '',
+          updatedAt: now,
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeMatchRoom(
+  matchId: string,
+  onMatch: (match: MatchRoomDoc | null) => void,
+  onPlayers: (players: MatchPlayerDoc[]) => void
+): Unsubscribe {
+  const unsubMatch = onSnapshot(
+    doc(db, 'matches', matchId),
+    (snap) => {
+      onMatch(snap.exists() ? (snap.data() as MatchRoomDoc) : null);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, `matches/${matchId}`);
+    }
+  );
+
+  const playersQuery = query(
+    collection(db, 'matches', matchId, 'players'),
+    where('slotIndex', '>=', 0),
+    orderBy('slotIndex', 'asc'),
+    limit(12)
+  );
+  const unsubPlayers = onSnapshot(
+    playersQuery,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as MatchPlayerDoc)
+        .sort((a, b) => a.slotIndex - b.slotIndex);
+      onPlayers(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, `matches/${matchId}/players`);
+    }
+  );
+
+  return () => {
+    unsubMatch();
+    unsubPlayers();
+  };
+}
+
+export async function syncPlayerTelemetry(
+  matchId: string,
+  uid: string,
+  telemetry: {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    pitchAngle: number;
+    speed: number;
+    checkpointIndex: number;
+  }
+): Promise<void> {
+  const path = `matches/${matchId}/players/${uid}`;
+  try {
+    await updateDoc(doc(db, 'matches', matchId, 'players', uid), {
+      x: Number(telemetry.x.toFixed(2)),
+      y: Number(telemetry.y.toFixed(2)),
+      z: Number(telemetry.z.toFixed(2)),
+      heading: Number(telemetry.heading.toFixed(3)),
+      pitchAngle: Number(telemetry.pitchAngle.toFixed(3)),
+      speed: Number(telemetry.speed.toFixed(2)),
+      checkpointIndex: telemetry.checkpointIndex,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    // Non-fatal during race end/abandon transition
+    console.debug('Sync telemetry skipped:', path, error);
+  }
+}
+
+export async function finishMultiplayerRace(
+  matchId: string,
+  uid: string,
+  displayName: string,
+  telemetry: {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    pitchAngle: number;
+    speed: number;
+    checkpointIndex: number;
+    elapsedSeconds: number;
+  }
+): Promise<number> {
+  const matchRef = doc(db, 'matches', matchId);
+  const playerRef = doc(db, 'matches', matchId, 'players', uid);
+  const path = `matches/${matchId}`;
+
+  try {
+    let finishOrder = 0;
+    await runTransaction(db, async (tx) => {
+      const [matchSnap, playerSnap] = await Promise.all([
+        tx.get(matchRef),
+        tx.get(playerRef),
+      ]);
+      if (!matchSnap.exists() || !playerSnap.exists()) return;
+      const match = matchSnap.data() as MatchRoomDoc;
+      const player = playerSnap.data() as MatchPlayerDoc;
+
+      if (player.finished) {
+        finishOrder = player.finishOrder;
+        return;
+      }
+      if (player.abandoned || match.status !== 'racing') return;
+
+      const order = match.finishCount + 1;
+      finishOrder = order;
+      const now = serverTimestamp();
+
+      tx.update(playerRef, {
+        x: Number(telemetry.x.toFixed(2)),
+        y: Number(telemetry.y.toFixed(2)),
+        z: Number(telemetry.z.toFixed(2)),
+        heading: Number(telemetry.heading.toFixed(3)),
+        pitchAngle: Number(telemetry.pitchAngle.toFixed(3)),
+        speed: Number(telemetry.speed.toFixed(2)),
+        checkpointIndex: telemetry.checkpointIndex,
+        finished: true,
+        finishOrder: order,
+        finishTimeSeconds: Number(telemetry.elapsedSeconds.toFixed(2)),
+        updatedAt: now,
+      });
+
+      const shouldFinishMatch =
+        (match.phaseSize === 3 && order >= 1) || order >= match.playerCount;
+
+      const matchPatch: Record<string, unknown> = {
+        finishCount: order,
+        status: shouldFinishMatch ? 'finished' : 'racing',
+        updatedAt: now,
+      };
+      const cleanName = sanitizeDisplayName(displayName);
+      if (order === 1) {
+        matchPatch.winner1Uid = uid;
+        matchPatch.winner1Name = cleanName;
+      } else if (order === 2) {
+        matchPatch.winner2Uid = uid;
+        matchPatch.winner2Name = cleanName;
+      } else if (order === 3) {
+        matchPatch.winner3Uid = uid;
+        matchPatch.winner3Name = cleanName;
+      }
+
+      tx.update(matchRef, matchPatch);
+    });
+    return finishOrder;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimMultiplayerPrize(
+  matchId: string,
+  uid: string
+): Promise<number> {
+  const matchRef = doc(db, 'matches', matchId);
+  const playerRef = doc(db, 'matches', matchId, 'players', uid);
+  const userRef = doc(db, 'users', uid);
+  const path = `users/${uid}`;
+
+  try {
+    let awarded = 0;
+    await runTransaction(db, async (tx) => {
+      const [matchSnap, playerSnap, userSnap] = await Promise.all([
+        tx.get(matchRef),
+        tx.get(playerRef),
+        tx.get(userRef),
+      ]);
+      if (!matchSnap.exists() || !playerSnap.exists() || !userSnap.exists()) return;
+      const match = matchSnap.data() as MatchRoomDoc;
+      const player = playerSnap.data() as MatchPlayerDoc;
+      const user = userSnap.data() as UserProfileDoc;
+
+      if (!player.finished || player.rewardClaimed) return;
+      const prize = getPrizeForPlacement(match.phaseSize, player.finishOrder);
+      if (prize <= 0) {
+        tx.update(userRef, {
+          activeMatchId: '',
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+
+      const now = serverTimestamp();
+      tx.update(playerRef, {
+        rewardClaimed: true,
+        updatedAt: now,
+      });
+      tx.update(userRef, {
+        coins: user.coins + prize,
+        racesWon: user.racesWon + (player.finishOrder === 1 ? 1 : 0),
+        activeMatchId: '',
+        updatedAt: now,
+      });
+      awarded = prize;
+    });
+    return awarded;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function abandonMultiplayerMatch(
+  matchId: string,
+  uid: string
+): Promise<void> {
+  const matchRef = doc(db, 'matches', matchId);
+  const playerRef = doc(db, 'matches', matchId, 'players', uid);
+  const userRef = doc(db, 'users', uid);
+  const path = `matches/${matchId}/players/${uid}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [matchSnap, playerSnap, userSnap] = await Promise.all([
+        tx.get(matchRef),
+        tx.get(playerRef),
+        tx.get(userRef),
+      ]);
+      const now = serverTimestamp();
+
+      let didAbandonMidRace = false;
+      if (playerSnap.exists()) {
+        const player = playerSnap.data() as MatchPlayerDoc;
+        if (!player.abandoned && !player.finished) {
+          didAbandonMidRace = true;
+          tx.update(playerRef, {
+            abandoned: true,
+            updatedAt: now,
+          });
+        }
+      }
+
+      if (didAbandonMidRace && matchSnap.exists()) {
+        const match = matchSnap.data() as MatchRoomDoc;
+        if (match.status === 'racing') {
+          const nextCount = Math.max(0, match.playerCount - 1);
+          tx.update(matchRef, {
+            playerCount: nextCount,
+            status: nextCount <= match.finishCount ? 'finished' : 'racing',
+            updatedAt: now,
+          });
+        }
+      }
+
+      if (userSnap.exists()) {
+        tx.update(userRef, {
+          activeMatchId: '',
+          updatedAt: now,
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}

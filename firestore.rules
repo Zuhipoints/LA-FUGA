@@ -1,0 +1,536 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Global Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLoadout(l) {
+      return l is map &&
+        l.keys().hasAll(['riderId', 'bikeModelId', 'paintId', 'wheelId', 'handlebarId', 'forkId']) &&
+        l.keys().hasOnly(['riderId', 'bikeModelId', 'paintId', 'wheelId', 'handlebarId', 'forkId']) &&
+        l.riderId is string && l.riderId in ['mateo', 'valeria', 'diego', 'camila'] &&
+        l.bikeModelId is string && l.bikeModelId in ['mtb-enduro', 'ruta-aero', 'gravel-terrazas', 'downhill-pro'] &&
+        l.paintId is string && l.paintId in ['amber', 'crimson', 'carbon', 'cobalt', 'emerald', 'titanium'] &&
+        l.wheelId is string && l.wheelId in ['knobby-mtb', 'gravel-mix', 'aero-carbon', 'slick-road'] &&
+        l.handlebarId is string && l.handlebarId in ['flat-trail', 'drop-race', 'riser-bmx', 'flared-gravel'] &&
+        l.forkId is string && l.forkId in ['rigid-carbon', 'xc-120', 'double-crown'];
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() >= 1 && arr.size() <= maxLen && arr[0] is string && arr[0].size() <= 32;
+    }
+
+    function isValidUsernameKey(k) {
+      return k is string && k.size() >= 3 && k.size() <= 20 && k.matches('^[a-z0-9]{3,20}$');
+    }
+
+    function isValidUsernameDoc(data, nameKey) {
+      return data.keys().hasAll(['normalizedName', 'displayName', 'ownerUid', 'updatedAt']) &&
+        data.keys().hasOnly(['normalizedName', 'displayName', 'ownerUid', 'updatedAt']) &&
+        data.normalizedName is string && data.normalizedName == nameKey &&
+        data.displayName is string && data.displayName.size() >= 3 && data.displayName.size() <= 20 &&
+        data.displayName.matches('^[a-zA-Z0-9]{3,20}$') &&
+        data.displayName.lower() == nameKey &&
+        isValidId(data.ownerUid) && data.ownerUid == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'playerName', 'bestTimeSeconds', 'bestDistanceMeters', 'bikeModelId', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'playerName', 'bestTimeSeconds', 'bestDistanceMeters', 'bikeModelId', 'updatedAt']) &&
+        isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
+        data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 60 &&
+        data.bestTimeSeconds is number && data.bestTimeSeconds > 5 && data.bestTimeSeconds <= 86400 &&
+        data.bestDistanceMeters is number && data.bestDistanceMeters >= 100 && data.bestDistanceMeters <= 50000 &&
+        data.bikeModelId is string && data.bikeModelId in ['mtb-enduro', 'ruta-aero', 'gravel-terrazas', 'downhill-pro'] &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'coins',
+          'unlockedRiders', 'unlockedBikes', 'unlockedWheels',
+          'unlockedHandlebars', 'unlockedForks', 'unlockedPaints',
+          'loadout', 'activeMatchId', 'racesPlayed', 'racesWon',
+          'lastSoloClaimAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'customName', 'coins',
+          'unlockedRiders', 'unlockedBikes', 'unlockedWheels',
+          'unlockedHandlebars', 'unlockedForks', 'unlockedPaints',
+          'loadout', 'activeMatchId', 'racesPlayed', 'racesWon',
+          'lastSoloClaimAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('customName' in data) || (data.customName is string && data.customName.size() <= 20 && data.customName.matches('^[a-zA-Z0-9]{0,20}$'))) &&
+        data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+        isBoundedStringList(data.unlockedRiders, 10) &&
+        isBoundedStringList(data.unlockedBikes, 10) &&
+        isBoundedStringList(data.unlockedWheels, 10) &&
+        isBoundedStringList(data.unlockedHandlebars, 10) &&
+        isBoundedStringList(data.unlockedForks, 10) &&
+        isBoundedStringList(data.unlockedPaints, 12) &&
+        isValidLoadout(data.loadout) &&
+        data.activeMatchId is string && data.activeMatchId.size() <= 128 &&
+        data.racesPlayed is int && data.racesPlayed >= 0 && data.racesPlayed <= 1000000 &&
+        data.racesWon is int && data.racesWon >= 0 && data.racesWon <= 1000000 &&
+        data.lastSoloClaimAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatch(data, matchId) {
+      return data.keys().hasAll([
+          'id', 'hostUid', 'cityId', 'cityName', 'phaseSize', 'entryCost',
+          'status', 'playerCount', 'readyCount', 'finishCount',
+          'winner1Uid', 'winner1Name', 'winner2Uid', 'winner2Name',
+          'winner3Uid', 'winner3Name', 'createdAt', 'startedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'hostUid', 'cityId', 'cityName', 'phaseSize', 'entryCost',
+          'status', 'playerCount', 'readyCount', 'finishCount',
+          'winner1Uid', 'winner1Name', 'winner2Uid', 'winner2Name',
+          'winner3Uid', 'winner3Name', 'createdAt', 'startedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == matchId &&
+        isValidId(data.hostUid) &&
+        isValidId(data.cityId) && data.cityId.size() <= 64 &&
+        data.cityName is string && data.cityName.size() >= 1 && data.cityName.size() <= 100 &&
+        data.phaseSize is int && data.phaseSize in [3, 6, 9, 12] &&
+        data.entryCost is int && data.entryCost == 1000 &&
+        data.status is string && data.status in ['waiting', 'racing', 'finished'] &&
+        data.playerCount is int && data.playerCount >= 0 && data.playerCount <= data.phaseSize &&
+        data.readyCount is int && data.readyCount >= 0 && data.readyCount <= data.phaseSize &&
+        data.finishCount is int && data.finishCount >= 0 && data.finishCount <= data.phaseSize &&
+        data.winner1Uid is string && data.winner1Uid.size() <= 128 &&
+        data.winner1Name is string && data.winner1Name.size() <= 60 &&
+        data.winner2Uid is string && data.winner2Uid.size() <= 128 &&
+        data.winner2Name is string && data.winner2Name.size() <= 60 &&
+        data.winner3Uid is string && data.winner3Uid.size() <= 128 &&
+        data.winner3Name is string && data.winner3Name.size() <= 60 &&
+        data.createdAt is timestamp &&
+        data.startedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatchPlayer(data, playerId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'team', 'slotIndex', 'loadout',
+          'ready', 'entryPaid', 'x', 'y', 'z', 'heading', 'pitchAngle',
+          'speed', 'checkpointIndex', 'finished', 'finishOrder',
+          'finishTimeSeconds', 'rewardClaimed', 'abandoned',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'team', 'slotIndex', 'loadout',
+          'ready', 'entryPaid', 'x', 'y', 'z', 'heading', 'pitchAngle',
+          'speed', 'checkpointIndex', 'finished', 'finishOrder',
+          'finishTimeSeconds', 'rewardClaimed', 'abandoned',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == playerId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.team is string && data.team in ['ambar', 'esmeralda', 'cobalto'] &&
+        data.slotIndex is int && data.slotIndex >= 0 && data.slotIndex <= 11 &&
+        isValidLoadout(data.loadout) &&
+        data.ready is bool &&
+        data.entryPaid is bool &&
+        data.x is number && data.x >= -5000 && data.x <= 5000 &&
+        data.y is number && data.y >= -500 && data.y <= 5000 &&
+        data.z is number && data.z >= -5000 && data.z <= 5000 &&
+        data.heading is number && data.heading >= -100 && data.heading <= 100 &&
+        data.pitchAngle is number && data.pitchAngle >= -3.2 && data.pitchAngle <= 3.2 &&
+        data.speed is number && data.speed >= -20 && data.speed <= 120 &&
+        data.checkpointIndex is int && data.checkpointIndex >= 0 && data.checkpointIndex <= 200 &&
+        data.finished is bool &&
+        data.finishOrder is int && data.finishOrder >= 0 && data.finishOrder <= 12 &&
+        data.finishTimeSeconds is number && data.finishTimeSeconds >= 0 && data.finishTimeSeconds <= 86400 &&
+        data.rewardClaimed is bool &&
+        data.abandoned is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().coins == 2500 &&
+        incoming().unlockedRiders.size() == 1 &&
+        incoming().unlockedBikes.size() == 1 &&
+        incoming().unlockedWheels.size() == 1 &&
+        incoming().unlockedHandlebars.size() == 1 &&
+        incoming().unlockedForks.size() == 1 &&
+        incoming().unlockedPaints.size() == 1 &&
+        incoming().activeMatchId == '' &&
+        (!('customName' in incoming()) || incoming().customName == '') &&
+        incoming().racesPlayed == 0 &&
+        incoming().racesWon == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastSoloClaimAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Update loadout or activeMatchId (no coin, unlock, or customName changes)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['loadout', 'activeMatchId', 'updatedAt'])
+          ) ||
+          // Action 2: Shop purchase (coins strictly decrease by at least 800)
+          (
+            incoming().coins <= existing().coins - 800 &&
+            incoming().coins >= 0 &&
+            incoming().unlockedRiders.size() >= existing().unlockedRiders.size() &&
+            incoming().unlockedBikes.size() >= existing().unlockedBikes.size() &&
+            incoming().unlockedWheels.size() >= existing().unlockedWheels.size() &&
+            incoming().unlockedHandlebars.size() >= existing().unlockedHandlebars.size() &&
+            incoming().unlockedForks.size() >= existing().unlockedForks.size() &&
+            incoming().unlockedPaints.size() >= existing().unlockedPaints.size() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coins', 'unlockedRiders', 'unlockedBikes', 'unlockedWheels',
+              'unlockedHandlebars', 'unlockedForks', 'unlockedPaints',
+              'loadout', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Pay 1000 coin entry fee atomically with match player ready=true & entryPaid=true
+          (
+            incoming().coins == existing().coins - 1000 &&
+            incoming().activeMatchId.size() > 0 &&
+            isValidId(incoming().activeMatchId) &&
+            getAfter(/databases/$(database)/documents/matches/$(incoming().activeMatchId)/players/$(userId)).data.entryPaid == true &&
+            getAfter(/databases/$(database)/documents/matches/$(incoming().activeMatchId)/players/$(userId)).data.ready == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'activeMatchId', 'racesPlayed', 'updatedAt']) &&
+            incoming().racesPlayed >= existing().racesPlayed &&
+            incoming().racesPlayed <= existing().racesPlayed + 1
+          ) ||
+          // Action 4: Refund 1000 coin entry fee if leaving waiting room before race start
+          (
+            incoming().coins == existing().coins + 1000 &&
+            existing().activeMatchId.size() > 0 &&
+            isValidId(existing().activeMatchId) &&
+            get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.status == 'waiting' &&
+            get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.entryPaid == true &&
+            !existsAfter(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)) &&
+            incoming().activeMatchId == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'activeMatchId', 'updatedAt'])
+          ) ||
+          // Action 5: Claim Multiplayer podium prize atomically with player rewardClaimed=true
+          (
+            existing().activeMatchId.size() > 0 &&
+            isValidId(existing().activeMatchId) &&
+            get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finished == true &&
+            get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.rewardClaimed == false &&
+            getAfter(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.rewardClaimed == true &&
+            (
+              (
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 1 &&
+                incoming().coins == existing().coins + 10000
+              ) ||
+              (
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize > 3 &&
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 2 &&
+                incoming().coins == existing().coins + 7000
+              ) ||
+              (
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize > 3 &&
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 3 &&
+                incoming().coins == existing().coins + 4000
+              )
+            ) &&
+            incoming().racesWon >= existing().racesWon &&
+            incoming().racesWon <= existing().racesWon + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'racesWon', 'activeMatchId', 'updatedAt'])
+          ) ||
+          // Action 6: Prototype USD Coin Store package credit
+          (
+            (incoming().coins - existing().coins) in [2500, 7500, 18000, 45000, 120000] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'updatedAt'])
+          ) ||
+          // Action 7: Claim, change, or release unique alphanumeric custom player name
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['customName', 'displayName', 'updatedAt']) &&
+            'customName' in incoming() &&
+            incoming().customName is string &&
+            incoming().customName.matches('^[a-zA-Z0-9]{0,20}$') &&
+            (
+              (
+                incoming().customName.size() >= 3 &&
+                incoming().displayName == incoming().customName &&
+                getAfter(/databases/$(database)/documents/usernames/$(incoming().customName.lower())).data.ownerUid == userId &&
+                (
+                  !('customName' in existing()) ||
+                  existing().customName.size() < 3 ||
+                  existing().customName.lower() == incoming().customName.lower() ||
+                  !existsAfter(/databases/$(database)/documents/usernames/$(existing().customName.lower()))
+                )
+              ) ||
+              (
+                incoming().customName == '' &&
+                incoming().displayName.size() >= 1 &&
+                incoming().displayName.size() <= 60 &&
+                (
+                  !('customName' in existing()) ||
+                  existing().customName.size() < 3 ||
+                  !existsAfter(/databases/$(database)/documents/usernames/$(existing().customName.lower()))
+                )
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /usernames/{nameKey} ---
+    match /usernames/{nameKey} {
+      allow get: if isSignedIn() && isValidUsernameKey(nameKey);
+      allow list: if false;
+
+      allow create: if isValidUsernameKey(nameKey) &&
+        isOwner(incoming().ownerUid) &&
+        isValidUsernameDoc(incoming(), nameKey) &&
+        incoming().updatedAt == request.time &&
+        !exists(/databases/$(database)/documents/usernames/$(nameKey));
+
+      allow update: if isValidUsernameKey(nameKey) &&
+        isOwner(existing().ownerUid) &&
+        isOwner(incoming().ownerUid) &&
+        isValidUsernameDoc(incoming(), nameKey) &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidUsernameKey(nameKey) && isOwner(existing().ownerUid);
+    }
+
+    // --- Collection: /leaderboard/{userId} ---
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.bestTimeSeconds > 5;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().bestTimeSeconds <= existing().bestTimeSeconds;
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /matches/{matchId} ---
+    match /matches/{matchId} {
+      allow get: if isVerifiedUser() && isValidId(matchId);
+      allow list: if isVerifiedUser() && resource.data.status in ['waiting', 'racing', 'finished'];
+
+      allow create: if isVerifiedUser() &&
+        isValidId(matchId) &&
+        isValidMatch(incoming(), matchId) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'waiting' &&
+        incoming().playerCount == 0 &&
+        incoming().readyCount == 0 &&
+        incoming().finishCount == 0 &&
+        incoming().winner1Uid == '' &&
+        incoming().winner1Name == '' &&
+        incoming().winner2Uid == '' &&
+        incoming().winner2Name == '' &&
+        incoming().winner3Uid == '' &&
+        incoming().winner3Name == '' &&
+        incoming().createdAt == request.time &&
+        incoming().startedAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(matchId) &&
+        isValidMatch(incoming(), matchId) &&
+        // Terminal State Locking
+        existing().status != 'finished' &&
+        // Immutable Fields
+        incoming().id == existing().id &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().cityId == existing().cityId &&
+        incoming().cityName == existing().cityName &&
+        incoming().phaseSize == existing().phaseSize &&
+        incoming().entryCost == existing().entryCost &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Update waiting room counts (join / leave / ready)
+          (
+            existing().status == 'waiting' &&
+            incoming().status == 'waiting' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'readyCount', 'updatedAt'])
+          ) ||
+          // Action 2: Start race ONLY when all phaseSize players are present and ready
+          (
+            existing().status == 'waiting' &&
+            incoming().status == 'racing' &&
+            incoming().playerCount == existing().phaseSize &&
+            incoming().readyCount == existing().phaseSize &&
+            incoming().startedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'playerCount', 'readyCount', 'startedAt', 'updatedAt'])
+          ) ||
+          // Action 3: Record player finish placement (top 3)
+          (
+            existing().status == 'racing' &&
+            incoming().status in ['racing', 'finished'] &&
+            incoming().finishCount == existing().finishCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'finishCount', 'winner1Uid', 'winner1Name',
+              'winner2Uid', 'winner2Name', 'winner3Uid', 'winner3Name',
+              'status', 'updatedAt'
+            ])
+          ) ||
+          // Action 4: Close or decrement match on abandon
+          (
+            existing().status == 'racing' &&
+            incoming().status in ['racing', 'finished'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'playerCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(matchId) &&
+        existing().hostUid == request.auth.uid &&
+        existing().status == 'waiting' &&
+        existing().playerCount <= 1;
+
+      // --- Subcollection: /matches/{matchId}/players/{playerId} ---
+      match /players/{playerId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(matchId) &&
+          isValidId(playerId) &&
+          exists(/databases/$(database)/documents/matches/$(matchId));
+
+        allow list: if isVerifiedUser() &&
+          exists(/databases/$(database)/documents/matches/$(matchId)) &&
+          resource.data.slotIndex >= 0;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(matchId) &&
+          isValidId(playerId) &&
+          playerId == request.auth.uid &&
+          isValidMatchPlayer(incoming(), playerId) &&
+          exists(/databases/$(database)/documents/matches/$(matchId)) &&
+          get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'waiting' &&
+          incoming().ready == false &&
+          incoming().entryPaid == false &&
+          incoming().finished == false &&
+          incoming().finishOrder == 0 &&
+          incoming().rewardClaimed == false &&
+          incoming().abandoned == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(matchId) &&
+          isValidId(playerId) &&
+          playerId == request.auth.uid &&
+          isValidMatchPlayer(incoming(), playerId) &&
+          exists(/databases/$(database)/documents/matches/$(matchId)) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action 1: Team selection & Ready/Pay in waiting lobby (bike loadout cannot change inside match)
+            (
+              get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'waiting' &&
+              (!existing().entryPaid || (incoming().entryPaid == true && incoming().ready == true)) &&
+              (
+                !incoming().entryPaid ||
+                existing().entryPaid ||
+                getAfter(/databases/$(database)/documents/users/$(playerId)).data.coins ==
+                  get(/databases/$(database)/documents/users/$(playerId)).data.coins - 1000
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['team', 'ready', 'entryPaid', 'updatedAt'])
+            ) ||
+            // Action 2: Live telemetry position sync during racing
+            (
+              get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'racing' &&
+              existing().abandoned == false &&
+              existing().finished == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'x', 'y', 'z', 'heading', 'pitchAngle', 'speed', 'checkpointIndex', 'updatedAt'
+              ])
+            ) ||
+            // Action 3: Cross finish line
+            (
+              get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'racing' &&
+              existing().abandoned == false &&
+              existing().finished == false &&
+              incoming().finished == true &&
+              incoming().finishOrder >= 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'x', 'y', 'z', 'heading', 'pitchAngle', 'speed', 'checkpointIndex',
+                'finished', 'finishOrder', 'finishTimeSeconds', 'updatedAt'
+              ])
+            ) ||
+            // Action 4: Mark prize reward claimed
+            (
+              existing().finished == true &&
+              existing().rewardClaimed == false &&
+              incoming().rewardClaimed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['rewardClaimed', 'updatedAt'])
+            ) ||
+            // Action 5: Abandon match
+            (
+              existing().abandoned == false &&
+              incoming().abandoned == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['abandoned', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(matchId) &&
+          isValidId(playerId) &&
+          playerId == request.auth.uid &&
+          exists(/databases/$(database)/documents/matches/$(matchId)) &&
+          get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'waiting';
+      }
+    }
+  }
+}

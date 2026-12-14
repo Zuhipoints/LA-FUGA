@@ -3,6 +3,8 @@ export class BikeAudioEngine {
   private masterGain: GainNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
+  private skidGain: GainNode | null = null;
+  private skidFilter: BiquadFilterNode | null = null;
   private muted = false;
   private lastFreehubTick = 0;
   private initialized = false;
@@ -56,12 +58,26 @@ export class BikeAudioEngine {
     noise.connect(this.windFilter);
     this.windFilter.connect(this.windGain);
     this.windGain.connect(this.masterGain);
+
+    // Gravel tire skid / drift channel
+    this.skidFilter = this.ctx.createBiquadFilter();
+    this.skidFilter.type = 'bandpass';
+    this.skidFilter.frequency.value = 950;
+    this.skidFilter.Q.value = 1.4;
+
+    this.skidGain = this.ctx.createGain();
+    this.skidGain.gain.value = 0;
+
+    noise.connect(this.skidFilter);
+    this.skidFilter.connect(this.skidGain);
+    this.skidGain.connect(this.masterGain);
+
     noise.start();
 
     this.initialized = true;
   }
 
-  public update(speedMs: number, isPedaling: boolean, onRoad: boolean) {
+  public update(speedMs: number, isPedaling: boolean, onRoad: boolean, driftIntensity = 0) {
     if (!this.initialized || !this.ctx || !this.windGain || !this.windFilter || this.muted) return;
     if (this.ctx.state !== 'running') return;
 
@@ -73,6 +89,15 @@ export class BikeAudioEngine {
     const rumbleBoost = !onRoad && absSpeed > 1 ? 0.06 : 0;
     this.windGain.gain.setTargetAtTime(windLevel + rumbleBoost, now, 0.08);
     this.windFilter.frequency.setTargetAtTime(220 + absSpeed * 48, now, 0.08);
+
+    // Gravel skid hiss during drifting / sliding
+    if (this.skidGain && this.skidFilter) {
+      const skidLevel = driftIntensity > 0.22 && absSpeed > 3.5
+        ? Math.min(0.22, (driftIntensity - 0.22) * 0.28)
+        : 0;
+      this.skidGain.gain.setTargetAtTime(skidLevel, now, 0.04);
+      this.skidFilter.frequency.setTargetAtTime(720 + driftIntensity * 680, now, 0.05);
+    }
 
     // Classic bicycle freehub clicks when coasting!
     if (!isPedaling && absSpeed > 1.8) {
@@ -152,6 +177,38 @@ export class BikeAudioEngine {
       osc.start(t);
       osc.stop(t + 0.38);
     });
+  }
+
+  public playCrash() {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Low impact thump
+    const thump = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(140, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+    thumpGain.gain.setValueAtTime(0.45, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.26);
+
+    // Metallic rattle / gravel scrape
+    const scrape = this.ctx.createOscillator();
+    const scrapeGain = this.ctx.createGain();
+    scrape.type = 'sawtooth';
+    scrape.frequency.setValueAtTime(310, now + 0.03);
+    scrape.frequency.exponentialRampToValueAtTime(95, now + 0.32);
+    scrapeGain.gain.setValueAtTime(0.14, now + 0.03);
+    scrapeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    scrape.connect(scrapeGain);
+    scrapeGain.connect(this.masterGain);
+    scrape.start(now + 0.03);
+    scrape.stop(now + 0.36);
   }
 
   public dispose() {

@@ -95,6 +95,9 @@ export interface NearestRoadResult {
   road: CityRoad | null;
 }
 
+export const ROAD_SURFACE_OFFSET = 0.42;
+export const DIRT_SURFACE_OFFSET = 0.48;
+
 export function findNearestRoad(x: number, z: number, roads: CityRoad[]): NearestRoadResult {
   let bestDistSq = Infinity;
   let bestX = x;
@@ -142,6 +145,82 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
     heading: bestHeading,
     road: bestRoad,
   };
+}
+
+/**
+ * Terrain elevation with leveled roadbeds and flat shoulder benches so roads never
+ * tilt sideways along steep mountain slopes, while surrounding hillsides keep full slope.
+ */
+export function sampleBenchTerrainHeight(
+  grid: ElevationGrid,
+  roads: CityRoad[],
+  x: number,
+  z: number
+): number {
+  const rawH = sampleGroundHeight(grid, x, z);
+  const nearest = findNearestRoad(x, z, roads);
+  if (!nearest.road) return rawH;
+
+  const roadCenterY = sampleGroundHeight(grid, nearest.point.x, nearest.point.z);
+  const halfW = nearest.road.width * 0.5;
+  const roadClearHalf = halfW + 0.85;
+  const shoulderEdge = halfW + 1.55;
+  const shoulderBenchHalf = nearest.road.kind === 'dirt' ? 4.45 : halfW + 1.95;
+  const outerBlendEnd = shoulderBenchHalf + 4.8;
+
+  if (nearest.distance >= outerBlendEnd) {
+    return rawH;
+  }
+
+  let benchTargetY = roadCenterY + 0.14;
+  if (nearest.distance <= roadClearHalf) {
+    benchTargetY = roadCenterY - 0.55;
+  } else if (nearest.distance < shoulderEdge) {
+    const tEdge = (nearest.distance - roadClearHalf) / (shoulderEdge - roadClearHalf);
+    const sEdge = tEdge * tEdge * (3 - 2 * tEdge);
+    benchTargetY = (roadCenterY - 0.55) * (1 - sEdge) + (roadCenterY + 0.14) * sEdge;
+  }
+
+  if (nearest.distance <= shoulderBenchHalf) {
+    return benchTargetY;
+  }
+
+  const tOut = (nearest.distance - shoulderBenchHalf) / (outerBlendEnd - shoulderBenchHalf);
+  const sOut = tOut * tOut * (3 - 2 * tOut);
+  return benchTargetY * (1 - sOut) + rawH * sOut;
+}
+
+/**
+ * Computes exact driveable ground/road surface height so bike tires rest flush on
+ * leveled asphalt, dirt trails, and shoulder benches without lateral cross-slope.
+ */
+export function sampleRideSurfaceHeight(
+  grid: ElevationGrid,
+  roads: CityRoad[],
+  x: number,
+  z: number
+): number {
+  const nearest = findNearestRoad(x, z, roads);
+  if (!nearest.road) return sampleGroundHeight(grid, x, z);
+
+  const centerH = sampleGroundHeight(grid, nearest.point.x, nearest.point.z);
+  const halfW = nearest.road.width * 0.5;
+  const flatHalf = halfW + 0.25;
+  const skirtBlendEnd = halfW + 1.55;
+  const targetOffset = nearest.road.kind === 'dirt' ? DIRT_SURFACE_OFFSET : ROAD_SURFACE_OFFSET;
+
+  if (nearest.distance <= flatHalf) {
+    return centerH + targetOffset;
+  }
+
+  const benchH = sampleBenchTerrainHeight(grid, roads, x, z);
+  if (nearest.distance < skirtBlendEnd) {
+    const t = (nearest.distance - flatHalf) / (skirtBlendEnd - flatHalf);
+    const s = t * t * (3 - 2 * t);
+    return (centerH + targetOffset) * (1 - s) + benchH * s;
+  }
+
+  return benchH;
 }
 
 export function generateRouteCheckpoints(

@@ -90,7 +90,7 @@ function makeBuilding(
 export function buildFelipeAcostaWorld(): CityWorldData {
   const elevation = decodeDemElevation();
 
-  // Exact 3.3+ km 5-Terrace Cycling Circuit (matching GPX Studio trace + satellite hillside terraces)
+  // Exact 3.4+ km 5-Terrace Cycling Circuit (clean non-overlapping switchbacks + leveled hillside terraces)
   const circuitLoop: Point2D[] = [
     { x: -335, z: -120 }, // 0: Start / Meta Redoma La Fuga
     { x: -348, z: -168 },
@@ -101,12 +101,12 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     { x: -282, z: -182 }, // Drop onto Terrace 1 (Lower-North)
     { x: -175, z: -168 },
     { x: -55, z: -158 },
-    { x: 65, z: -136 },
+    { x: 65, z: -138 },
     { x: 155, z: -162 },
     { x: 218, z: -182 }, // East turnaround 1
     { x: 230, z: -168 },
     { x: 180, z: -138 }, // Return West on Terrace 2
-    { x: 95, z: -118 },
+    { x: 95, z: -120 },
     { x: -12, z: -136 },
     { x: -145, z: -146 },
     { x: -275, z: -150 },
@@ -114,27 +114,27 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     { x: -275, z: -124 }, // Head East on Terrace 3
     { x: -145, z: -116 },
     { x: 0, z: -108 },
-    { x: 95, z: -86 },
-    { x: 175, z: -118 },
-    { x: 192, z: -135 }, // East turnaround 2
-    { x: 145, z: -92 }, // Return West on Terrace 4
-    { x: 70, z: -64 },
+    { x: 95, z: -92 },
+    { x: 175, z: -116 },
+    { x: 202, z: -112 }, // East turnaround 2
+    { x: 148, z: -86 }, // Return West on Terrace 4
+    { x: 70, z: -66 },
     { x: -20, z: -82 },
     { x: -150, z: -92 },
-    { x: -275, z: -102 },
-    { x: -315, z: -96 }, // West switchback 3
-    { x: -250, z: -76 }, // Head East on Terrace 5 (Mirador bench)
+    { x: -275, z: -104 },
+    { x: -310, z: -100 }, // West switchback 3
+    { x: -255, z: -82 }, // Head East on Terrace 5 (Mirador bench)
     { x: -125, z: -70 },
     { x: 0, z: -56 },
-    { x: 92, z: -28 },
-    { x: 158, z: -68 },
-    { x: 168, z: -82 }, // East turnaround 3 (Comuna / Terraza D approach)
-    { x: 105, z: -22 }, // Return along Upper Mirador / Urbanismo Ridge
-    { x: 25, z: -36 },
+    { x: 86, z: -44 },
+    { x: 152, z: -74 },
+    { x: 174, z: -62 }, // East turnaround 3 (Comuna / Terraza D approach)
+    { x: 105, z: -24 }, // Return along Upper Mirador / Urbanismo Ridge (clear of Redoma Comuna)
+    { x: 25, z: -38 },
     { x: -105, z: -52 },
-    { x: -235, z: -66 },
-    { x: -322, z: -110 },
-    { x: -335, z: -120 }, // Finish at Redoma La Fuga
+    { x: -235, z: -60 },
+    { x: -316, z: -72 },
+    { x: -335, z: -120 }, // Finish at Redoma La Fuga from south ridge
   ];
 
   const roads: CityRoad[] = [
@@ -155,46 +155,47 @@ export function buildFelipeAcostaWorld(): CityWorldData {
         { x: -735, z: 195 },
       ],
     },
-    // Enlace La Fuga -> Redoma Oeste
+    // Enlace La Fuga -> Redoma Oeste (termina fuera del cajón de salida)
     {
       id: 'fa-enlace-lafuga',
       name: 'Entrada La Fuga / Panamericana',
       kind: 'secondary',
-      width: 9,
+      width: 8.5,
       points: [
-        { x: -420, z: -175 },
-        { x: -370, z: -145 },
-        { x: -335, z: -120 },
+        { x: -420, z: -165 },
+        { x: -386, z: -136 },
+        { x: -372, z: -120 },
       ],
     },
-    // Avenida Urbanismo Felipe Acosta Carlez (paved ridge boulevard)
+    // Avenida Urbanismo Felipe Acosta Carlez (al sur de las terrazas ciclísticas, sin cruzar la pista)
     {
       id: 'fa-av-acosta',
       name: 'Av. Urbanismo Felipe Acosta Carlez',
       kind: 'secondary',
       width: 9.5,
       points: [
-        { x: -335, z: -120 },
-        { x: -285, z: -72 },
-        { x: -155, z: -60 },
-        { x: -15, z: -35 },
-        { x: 105, z: -15 },
+        { x: -372, z: -120 },
+        { x: -356, z: -66 },
+        { x: -265, z: -36 },
+        { x: -155, z: -30 },
+        { x: -15, z: -18 },
+        { x: 105, z: 4 },
         { x: 175, z: 45 },
         { x: 245, z: 120 },
         { x: 335, z: 205 },
       ],
     },
-    // Acceso Terraza D (East spur)
+    // Acceso Terraza D (borde este fuera del circuito de tierra)
     {
       id: 'fa-terraza-d-road',
       name: 'Vía Terraza D · Felipe Acosta',
       kind: 'residential',
       width: 8,
       points: [
-        { x: 105, z: -15 },
-        { x: 175, z: -65 },
-        { x: 255, z: -128 },
-        { x: 345, z: -155 },
+        { x: 105, z: 4 },
+        { x: 196, z: -26 },
+        { x: 258, z: -76 },
+        { x: 355, z: -138 },
         { x: 465, z: -185 },
       ],
     },
@@ -205,12 +206,12 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       kind: 'residential',
       width: 7,
       points: [
-        { x: -335, z: -120 },
-        { x: -345, z: -45 },
-        { x: -235, z: -15 },
-        { x: -115, z: -5 },
-        { x: 10, z: 20 },
-        { x: 105, z: -15 },
+        { x: -372, z: -120 },
+        { x: -352, z: -32 },
+        { x: -235, z: -2 },
+        { x: -115, z: 6 },
+        { x: 10, z: 26 },
+        { x: 105, z: 4 },
       ],
     },
     // Redoma Comuna Felipe Acosta loop
@@ -219,15 +220,15 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Redoma Comuna Felipe Acosta',
       kind: 'secondary',
       width: 7,
-      points: makeCirclePoly(105, -15, 18, 12).concat([{ x: 123, z: -15 }]),
+      points: makeCirclePoly(105, 4, 11, 12).concat([{ x: 116, z: 4 }]),
     },
-    // Redoma Oeste (La Fuga) loop
+    // Redoma Oeste (La Fuga) al oeste de la plaza de salida
     {
       id: 'fa-redoma-oeste',
       name: 'Redoma Mirador / La Fuga',
       kind: 'secondary',
-      width: 7,
-      points: makeCirclePoly(-335, -120, 16, 12).concat([{ x: -319, z: -120 }]),
+      width: 6,
+      points: makeCirclePoly(-372, -120, 11, 12).concat([{ x: -361, z: -120 }]),
     },
     // The 5-Terrace Dirt Mountain Bike Circuit (rendered as bench-cut dirt trails)
     {
@@ -263,35 +264,36 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     },
   ];
 
-  // Authentic buildings mapped from satellite view (image_183becbe.png & image_fb15df45.png)
+  // Authentic buildings mapped from satellite view & real Urbanismo photos
   const buildings: CityBuilding[] = [
-    // Urbanismo Felipe Acosta Carlez (long multi-story blocks along southern ridge)
-    makeBuilding('fa-u1', makeRotatedRect(-295, -24, 62, 16, 10), 16, '#d9cfc2'),
-    makeBuilding('fa-u2', makeRotatedRect(-210, -14, 68, 16, 8), 16, '#e2d9cd'),
+    // Urbanismo Felipe Acosta Carlez (long cream/ochre multi-story blocks along southern ridge)
+    makeBuilding('fa-u1', makeRotatedRect(-295, -24, 62, 16, 10), 16, '#dfd6c1'),
+    makeBuilding('fa-u2', makeRotatedRect(-210, -14, 68, 16, 8), 16, '#e5ddcb'),
     // Circular Plaza / Water Reservoir Tank
     makeBuilding('fa-tanque', makeCirclePoly(-135, -8, 13, 14), 10, '#cbd5e1'),
-    // East Urbanismo parallel residential blocks
-    makeBuilding('fa-u3', makeRotatedRect(-62, -22, 46, 11, -12), 15, '#d4b89e'),
-    makeBuilding('fa-u4', makeRotatedRect(-56, -4, 46, 11, -12), 15, '#e0d6c8'),
-    makeBuilding('fa-u5', makeRotatedRect(-50, 14, 46, 11, -12), 15, '#d4b89e'),
-    makeBuilding('fa-u6', makeRotatedRect(-44, 32, 46, 11, -12), 15, '#cbbba8'),
-    // Comuna Felipe Acosta & Conjunto Residencial around East Roundabout
-    makeBuilding('fa-comuna-1', makeRotatedRect(62, 18, 28, 18, 20), 12, '#cfd6dc'),
-    makeBuilding('fa-comuna-2', makeRotatedRect(118, 35, 32, 16, -28), 14, '#dcd3c7'),
-    // Terraza D Buildings (East Spur)
-    makeBuilding('fa-td-1', makeRotatedRect(255, -108, 48, 14, -18), 15, '#b8c4bc'),
-    makeBuilding('fa-td-2', makeRotatedRect(318, -118, 52, 15, -14), 15, '#c7d0c4'),
-    makeBuilding('fa-td-3', makeRotatedRect(295, -84, 46, 14, 14), 14, '#d6cfc2'),
-    // Mirador Felipe Acosta Viewing Deck / Kiosk
-    makeBuilding('fa-mirador', makeRotatedRect(-175, -52, 14, 10, 8), 5.5, '#e8b878'),
+    // Conjunto Residencial Felipe Acosta Carlez (terracotta & cream parallel apartment blocks)
+    makeBuilding('fa-u3', makeRotatedRect(-62, -6, 46, 11, -12), 15, '#d17b58'),
+    makeBuilding('fa-u4', makeRotatedRect(-56, 12, 46, 11, -12), 15, '#e2d7c5'),
+    makeBuilding('fa-u5', makeRotatedRect(-50, 30, 46, 11, -12), 15, '#cf7654'),
+    makeBuilding('fa-u6', makeRotatedRect(-44, 48, 46, 11, -12), 15, '#d8c5a8'),
+    // Comuna Felipe Acosta & foreground Roundabout cream/ochre apartment blocks (image_db2657ee.png)
+    makeBuilding('fa-comuna-1', makeRotatedRect(62, 18, 28, 18, 20), 13, '#d7dce0'),
+    makeBuilding('fa-comuna-2', makeRotatedRect(128, 28, 34, 17, -24), 15.5, '#e2dac6'),
+    makeBuilding('fa-comuna-3', makeRotatedRect(156, 8, 30, 16, -24), 15.5, '#dcd2bb'),
+    // Terraza D Buildings (mint/pastel green multi-story blocks uphill east, matching real photos)
+    makeBuilding('fa-td-1', makeRotatedRect(262, -124, 48, 14, -18), 16.5, '#7dc49d'),
+    makeBuilding('fa-td-2', makeRotatedRect(326, -118, 52, 15, -14), 16.5, '#72ba92'),
+    makeBuilding('fa-td-3', makeRotatedRect(298, -74, 46, 14, 14), 15, '#89cca7'),
+    // Mirador Felipe Acosta Viewing Deck / Kiosk (al sur de la vía urbana, lejos del circuito)
+    makeBuilding('fa-mirador', makeRotatedRect(-198, 18, 14, 10, 8), 5.5, '#e0a960'),
     // La Fuga roadside stop near Panamericana
-    makeBuilding('fa-lafuga', makeRotatedRect(-390, -135, 16, 12, 15), 6.5, '#d97757'),
+    makeBuilding('fa-lafuga', makeRotatedRect(-396, -104, 16, 12, 15), 6.5, '#d97757'),
     // Los Antojos / Panamericana West roadside buildings
-    makeBuilding('fa-west-1', makeRotatedRect(-425, 22, 58, 14, 12), 10, '#d8cfc4'),
+    makeBuilding('fa-west-1', makeRotatedRect(-425, 22, 58, 14, 12), 11, '#dfd6c7'),
   ];
 
-  // 10 sequential checkpoints along all 5 terraces + hairpins + Mirador
-  const cpIndices = [3, 8, 12, 16, 20, 24, 28, 32, 36, 40];
+  // 10 sequential checkpoints along all 5 terraces + hairpins + Mirador -> Meta Final
+  const cpIndices = [3, 8, 12, 16, 20, 24, 28, 32, 36, 41];
   const cpLabels = [
     'Curva Norte 1150m',
     'Terraza 1 · Bajada',
@@ -302,7 +304,7 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     'Terraza 4 · Subida',
     'Terraza 5 · Mirador',
     'Redoma Comuna Acosta',
-    'Recta Mirador · Meta',
+    'Línea Final · Meta',
   ];
 
   const checkpoints: CheckpointNode[] = cpIndices.map((idx, i) => ({

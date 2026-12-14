@@ -1,10 +1,47 @@
 import * as THREE from 'three';
 import type { CityWorldData, Point2D } from '../types/city';
-import { sampleGroundHeight } from '../world/terrainMath';
+import { sampleBenchTerrainHeight } from '../world/terrainMath';
 
-export const CORRIDOR_HALF_WIDTH = 5.2;
+export const CORRIDOR_HALF_WIDTH = 4.3;
 
-function minDistanceToPolyline(x: number, z: number, pts: Point2D[]): number {
+function minDistanceToCircuitOutsideWindow(
+  x: number,
+  z: number,
+  pts: Point2D[],
+  currentIdx: number,
+  skipRadius: number
+): number {
+  let minSq = Infinity;
+  const lastIdx = pts.length - 1;
+  for (let i = 0; i < lastIdx; i++) {
+    if (Math.abs(i - currentIdx) <= skipRadius) continue;
+    // Also handle closed loop wraparound near start/end
+    if (
+      (currentIdx < skipRadius && i > lastIdx - skipRadius) ||
+      (currentIdx > lastIdx - skipRadius && i < skipRadius)
+    ) {
+      continue;
+    }
+    const ax = pts[i].x;
+    const az = pts[i].z;
+    const bx = pts[i + 1].x;
+    const bz = pts[i + 1].z;
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 1e-4) continue;
+    let t = ((x - ax) * abx + (z - az) * abz) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const px = ax + abx * t;
+    const pz = az + abz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < minSq) minSq = dSq;
+  }
+  return Math.sqrt(minSq);
+}
+
+function minDistanceToEntireCircuit(x: number, z: number, pts: Point2D[]): number {
   let minSq = Infinity;
   for (let i = 0; i < pts.length - 1; i++) {
     const ax = pts[i].x;
@@ -67,14 +104,14 @@ export function buildRouteBarriers(
   const path = city.circuitPath;
   if (!path || path.length < 2) return [];
 
-  // Resample circuit centerline evenly every ~7.5m for crisp barrier spacing
+  // Resample circuit centerline evenly every ~4.8m for smooth continuous barrier coverage around every turn
   const resampled: Point2D[] = [];
   for (let i = 0; i < path.length - 1; i++) {
     const a = path[i];
     const b = path[i + 1];
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     if (dist < 0.5) continue;
-    const steps = Math.max(1, Math.round(dist / 7.5));
+    const steps = Math.max(1, Math.round(dist / 4.8));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       resampled.push({
@@ -101,6 +138,7 @@ export function buildRouteBarriers(
 
   const posts: PostTransform[] = [];
   const rails: RailTransform[] = [];
+  const safeMinDistFromPath = CORRIDOR_HALF_WIDTH - 0.45;
 
   for (const side of [-1, 1]) {
     let prevPost: PostTransform | null = null;
@@ -109,24 +147,51 @@ export function buildRouteBarriers(
       const curr = resampled[i];
       const prev = i > 0 ? resampled[i - 1] : curr;
       const next = i < resampled.length - 1 ? resampled[i + 1] : curr;
-      const dx = next.x - prev.x;
-      const dz = next.z - prev.z;
-      const len = Math.hypot(dx, dz) || 1;
 
-      const nx = -dz / len;
-      const nz = dx / len;
+      // Miter normal across incoming & outgoing segments keeps width clean at sharp hairpins
+      const ax = curr.x - prev.x;
+      const az = curr.z - prev.z;
+      const aLen = Math.hypot(ax, az);
+      const bx = next.x - curr.x;
+      const bz = next.z - curr.z;
+      const bLen = Math.hypot(bx, bz);
+
+      let nx = 0;
+      let nz = 0;
+      if (aLen > 0.1 && bLen > 0.1) {
+        const nax = -az / aLen;
+        const naz = ax / aLen;
+        const nbx = -bz / bLen;
+        const nbz = bx / bLen;
+        const mx = nax + nbx;
+        const mz = naz + nbz;
+        const mLen = Math.hypot(mx, mz) || 1;
+        const ux = mx / mLen;
+        const uz = mz / mLen;
+        const cosHalf = Math.max(0.58, ux * nbx + uz * nbz);
+        const miterScale = Math.min(1.45, 1 / cosHalf);
+        nx = ux * miterScale;
+        nz = uz * miterScale;
+      } else {
+        const dx = next.x - prev.x;
+        const dz = next.z - prev.z;
+        const len = Math.hypot(dx, dz) || 1;
+        nx = -dz / len;
+        nz = dx / len;
+      }
 
       const px = curr.x + nx * CORRIDOR_HALF_WIDTH * side;
       const pz = curr.z + nz * CORRIDOR_HALF_WIDTH * side;
 
-      // Never place a barrier post inside another switchback leg of the track
-      const distToTrack = minDistanceToPolyline(px, pz, path);
-      if (distToTrack < CORRIDOR_HALF_WIDTH - 0.95) {
+      // Never place a barrier post inside the active riding width of ANY segment or adjacent leg
+      const distAny = minDistanceToEntireCircuit(px, pz, resampled);
+      const distOther = minDistanceToCircuitOutsideWindow(px, pz, resampled, i, 5);
+      if (distAny < safeMinDistFromPath || distOther < CORRIDOR_HALF_WIDTH + 0.1) {
         prevPost = null;
         continue;
       }
 
-      const py = sampleGroundHeight(city.elevation, px, pz);
+      const py = sampleBenchTerrainHeight(city.elevation, city.roads, px, pz);
       const currPost: PostTransform = { x: px, y: py, z: pz };
       posts.push(currPost);
 
@@ -136,17 +201,23 @@ export function buildRouteBarriers(
         const segDz = currPost.z - prevPost.z;
         const segHoriz = Math.hypot(segDx, segDz);
         const segLen = Math.hypot(segDx, segDy, segDz);
+        const mx = (prevPost.x + currPost.x) * 0.5;
+        const mz = (prevPost.z + currPost.z) * 0.5;
 
-        if (segLen > 1.5 && segLen < 12.5) {
+        if (
+          segLen > 0.8 &&
+          segLen < 14.0 &&
+          minDistanceToEntireCircuit(mx, mz, resampled) >= safeMinDistFromPath - 0.5
+        ) {
           const yaw = Math.atan2(segDx, segDz);
           const pitch = -Math.atan2(segDy, segHoriz);
           rails.push({
-            mx: (prevPost.x + currPost.x) * 0.5,
-            my: (prevPost.y + currPost.y) * 0.5 + 0.72,
-            mz: (prevPost.z + currPost.z) * 0.5,
+            mx,
+            my: (prevPost.y + currPost.y) * 0.5 + 0.78,
+            mz,
             yaw,
             pitch,
-            length: segLen + 0.12,
+            length: segLen + 0.16,
           });
         }
       }
@@ -157,15 +228,15 @@ export function buildRouteBarriers(
   const objects: THREE.Object3D[] = [];
 
   if (posts.length > 0) {
-    const postGeo = new THREE.CylinderGeometry(0.08, 0.095, 1.35, 8);
-    postGeo.translate(0, 0.52, 0); // embed base 0.15m into terrain
+    const postGeo = new THREE.CylinderGeometry(0.08, 0.095, 1.45, 7);
+    postGeo.translate(0, 0.56, 0);
     const postMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
-      metalness: 0.72,
-      roughness: 0.35,
+      metalness: 0.65,
+      roughness: 0.4,
     });
     const postInst = new THREE.InstancedMesh(postGeo, postMat, posts.length);
-    postInst.castShadow = true;
+    postInst.castShadow = false;
     postInst.receiveShadow = true;
 
     const dummy = new THREE.Object3D();
@@ -182,16 +253,16 @@ export function buildRouteBarriers(
   }
 
   if (rails.length > 0) {
-    const railGeo = new THREE.BoxGeometry(0.09, 0.42, 1.0);
+    const railGeo = new THREE.BoxGeometry(0.09, 0.44, 1.0);
     const bannerTex = createBarrierBannerTexture(maxAnisotropy);
     const railMat = new THREE.MeshStandardMaterial({
       map: bannerTex,
       roughness: 0.5,
-      metalness: 0.15,
+      metalness: 0.12,
     });
 
     const railInst = new THREE.InstancedMesh(railGeo, railMat, rails.length);
-    railInst.castShadow = true;
+    railInst.castShadow = false;
     railInst.receiveShadow = true;
 
     const dummy = new THREE.Object3D();

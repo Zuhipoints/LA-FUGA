@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityWorldData, Point2D } from '../types/city';
-import { sampleGroundHeight } from '../world/terrainMath';
+import {
+  DIRT_SURFACE_OFFSET,
+  ROAD_SURFACE_OFFSET,
+  sampleBenchTerrainHeight,
+  sampleGroundHeight,
+  sampleRideSurfaceHeight,
+} from '../world/terrainMath';
 import type { ProceduralTextureSet } from './proceduralTextures';
 import { buildRouteBarriers, CORRIDOR_HALF_WIDTH } from './routeBarriers';
+import { buildTrailAndUrbanSigns } from './worldSigns';
 
 export interface BuiltCityScene {
   group: THREE.Group;
@@ -47,19 +54,21 @@ function minDistToPointsPolyline(x: number, z: number, pts: Point2D[]): number {
 }
 
 function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): THREE.Mesh {
-  const totalSize = 1850;
-  const segs = 176;
+  const totalSize = 1120;
+  const segs = 320;
   const geo = new THREE.PlaneGeometry(totalSize, totalSize, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
   const tmpColor = new THREE.Color();
-  const grassDeep = new THREE.Color('#3b6233');
-  const grassWarm = new THREE.Color('#5b7940');
-  const earthClay = new THREE.Color('#8a6244');
-  const rockSlate = new THREE.Color('#6f695f');
-  const parkGreen = new THREE.Color('#3b7a48');
+  // Realistic Felipe Acosta / Miranda mountain palette: dry olive grass, chaparral scrub, reddish clay & exposed earth cuts
+  const scrubDark = new THREE.Color('#3c522c');
+  const grassOlive = new THREE.Color('#64723c');
+  const soilWarm = new THREE.Color('#8c6142');
+  const earthTerracotta = new THREE.Color('#a46541');
+  const rockOchre = new THREE.Color('#775a45');
+  const parkGreen = new THREE.Color('#426133');
   const waterDeep = new THREE.Color('#1f6e8c');
 
   const parks = city.areas.filter((a) => a.kind === 'park');
@@ -69,9 +78,7 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
-    let y = sampleGroundHeight(city.elevation, x, z);
-
-    // Estimate local terrain slope via finite differences for realistic rock/clay cliff shading
+    // Estimate local terrain slope via finite differences for realistic earth embankment shading
     const hPx = sampleGroundHeight(city.elevation, x + 5, z);
     const hMx = sampleGroundHeight(city.elevation, x - 5, z);
     const hPz = sampleGroundHeight(city.elevation, x, z + 5);
@@ -80,7 +87,10 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
     const gradZ = (hPz - hMz) * 0.1;
     const slope = Math.hypot(gradX, gradZ);
 
-    // Beyond playable radius, gently roll hills down or blend into horizon
+    // Leveled roadbed & flat shoulder benches inside playable bounds, steep mountains outside
+    let y = sampleBenchTerrainHeight(city.elevation, city.roads, x, z);
+
+    // Beyond playable radius, gently roll hills down or blend into valley horizon
     const dist = Math.hypot(x, z);
     if (dist > city.worldRadius) {
       const over = (dist - city.worldRadius) / 400;
@@ -106,29 +116,50 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
       }
     }
 
+    const patchNoise =
+      0.5 +
+      0.28 * Math.sin(x * 0.031 + Math.cos(z * 0.025) * 1.5) +
+      0.22 * Math.cos(z * 0.055 - x * 0.039);
+
     if (isWater) {
       y = Math.min(y, 0.3) - 1.2;
       tmpColor.copy(waterDeep);
     } else if (isPark) {
-      tmpColor.copy(parkGreen);
+      tmpColor.copy(parkGreen).lerp(soilWarm, Math.max(0, (slope - 0.12) * 1.8) * 0.65);
     } else {
       const elevRatio = Math.min(1, Math.max(0, y / maxElev));
-      const patchNoise =
-        0.5 +
-        0.3 * Math.sin(x * 0.029 + Math.cos(z * 0.023) * 1.4) +
-        0.2 * Math.cos(z * 0.058 - x * 0.041);
+      // Blend exposed earthy soil and dry olive hillside grass naturally
+      const dryMix = Math.min(1, Math.max(0, patchNoise * 0.92 + elevRatio * 0.18));
+      tmpColor.copy(scrubDark).lerp(grassOlive, dryMix);
 
-      // Valley/gentle ground starts lush green -> sun-warmed scrub -> terracotta clay & shale on steeper embankments
-      tmpColor.copy(grassDeep).lerp(grassWarm, Math.min(1, Math.max(0, patchNoise * 0.85 + elevRatio * 0.25)));
-
-      const clayMix = Math.min(1, Math.max(0, (slope - 0.14) * 2.5));
-      if (clayMix > 0.01) {
-        tmpColor.lerp(earthClay, clayMix * 0.78);
+      // Bare soil patches even on gentle slopes so ground feels like real tierra & pasture
+      const bareSoilMix = Math.min(1, Math.max(0, (patchNoise - 0.36) * 1.55));
+      if (bareSoilMix > 0.01) {
+        tmpColor.lerp(soilWarm, bareSoilMix * 0.68);
       }
 
-      const rockMix = Math.min(1, Math.max(0, (slope - 0.34) * 2.4 + (elevRatio - 0.7) * 0.55));
+      // Exposed terracotta clay cuts on steep terrace embankments
+      const clayMix = Math.min(1, Math.max(0, (slope - 0.09) * 2.8));
+      if (clayMix > 0.01) {
+        tmpColor.lerp(earthTerracotta, clayMix * 0.85);
+      }
+
+      const rockMix = Math.min(1, Math.max(0, (slope - 0.32) * 2.4 + (elevRatio - 0.72) * 0.5));
       if (rockMix > 0.01) {
-        tmpColor.lerp(rockSlate, rockMix * 0.72);
+        tmpColor.lerp(rockOchre, rockMix * 0.65);
+      }
+    }
+
+    // Road shoulders naturally expose warm graded earth right beside curbs & dirt trails
+    if (!isWater && dist <= city.worldRadius + 40) {
+      let minRoadDist = Infinity;
+      for (let r = 0; r < city.roads.length; r++) {
+        const d = minDistToPointsPolyline(x, z, city.roads[r].points);
+        if (d < minRoadDist) minRoadDist = d;
+      }
+      if (minRoadDist < 12) {
+        const shoulderMix = Math.max(0, 1 - minRoadDist / 12);
+        tmpColor.lerp(soilWarm, shoulderMix * 0.58);
       }
     }
 
@@ -144,9 +175,9 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
   const mat = new THREE.MeshStandardMaterial({
     map: textures.terrainMap,
     normalMap: textures.terrainNormalMap,
-    normalScale: new THREE.Vector2(1.25, 1.25),
+    normalScale: new THREE.Vector2(1.45, 1.45),
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.92,
     metalness: 0.01,
   });
 
@@ -160,12 +191,10 @@ function buildWaterOverlays(city: CityWorldData): THREE.Mesh[] {
   const waters = city.areas.filter((a) => a.kind === 'water');
   if (waters.length === 0) return [];
 
-  const waterMat = new THREE.MeshPhysicalMaterial({
+  const waterMat = new THREE.MeshStandardMaterial({
     color: 0x1a759f,
-    roughness: 0.14,
-    metalness: 0.12,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.08,
+    roughness: 0.16,
+    metalness: 0.18,
     transparent: true,
     opacity: 0.88,
   });
@@ -202,17 +231,16 @@ function buildRoadRibbonGeometry(
   points: Point2D[],
   width: number,
   elevation: CityWorldData['elevation'],
-  yOffset: number,
-  benchFlat = false
+  yOffset: number
 ): THREE.BufferGeometry | null {
-  // Subdivide road segments every ~8 meters so road hugs real hills smoothly
+  // Subdivide road segments every ~4.5m so ribbon hugs hills seamlessly with zero terrain clipping
   const dense: Point2D[] = [];
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     if (dist < 0.5) continue;
-    const steps = Math.max(1, Math.ceil(dist / 8));
+    const steps = Math.max(1, Math.ceil(dist / 4.5));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       dense.push({
@@ -227,6 +255,7 @@ function buildRoadRibbonGeometry(
   if (dense.length < 2) return null;
 
   const halfW = width / 2;
+  const skirtOut = halfW + 0.34;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -243,31 +272,48 @@ function buildRoadRibbonGeometry(
     const dx = next.x - prev.x;
     const dz = next.z - prev.z;
     const len = Math.hypot(dx, dz) || 1;
-    // Perpendicular in XZ plane
     const nx = -dz / len;
     const nz = dx / len;
 
+    const lsx = curr.x + nx * skirtOut;
+    const lsz = curr.z + nz * skirtOut;
     const lx = curr.x + nx * halfW;
     const lz = curr.z + nz * halfW;
     const rx = curr.x - nx * halfW;
     const rz = curr.z - nz * halfW;
+    const rsx = curr.x - nx * skirtOut;
+    const rsz = curr.z - nz * skirtOut;
 
-    let ly = sampleGroundHeight(elevation, lx, lz) + yOffset;
-    let ry = sampleGroundHeight(elevation, rx, rz) + yOffset;
-    if (benchFlat) {
-      const cy = sampleGroundHeight(elevation, curr.x, curr.z) + yOffset + 0.14;
-      ly = Math.max(ly, cy * 0.78 + ly * 0.22);
-      ry = Math.max(ry, cy * 0.78 + ry * 0.22);
-    }
+    // Flat cross-section deck + clean compact bevel curb dropping directly into leveled earth shoulder
+    const cy = sampleGroundHeight(elevation, curr.x, curr.z) + yOffset;
+    const ly = cy;
+    const ry = cy;
+    const lsy = cy - 0.68;
+    const rsy = cy - 0.68;
 
-    positions.push(lx, ly, lz, rx, ry, rz);
-    const vCoord = accumDist / 14;
-    uvs.push(0, vCoord, 1, vCoord);
+    // 4 vertices per cross section: LeftDrop -> LeftEdge -> RightEdge -> RightDrop
+    positions.push(
+      lsx, lsy, lsz,
+      lx, ly, lz,
+      rx, ry, rz,
+      rsx, rsy, rsz
+    );
+    const vCoord = accumDist / 12;
+    uvs.push(
+      0.01, vCoord,
+      0.03, vCoord,
+      0.97, vCoord,
+      0.99, vCoord
+    );
 
     if (i < dense.length - 1) {
-      const base = i * 2;
-      indices.push(base, base + 1, base + 2);
-      indices.push(base + 1, base + 3, base + 2);
+      const b0 = i * 4;
+      const b1 = (i + 1) * 4;
+      for (let q = 0; q < 3; q++) {
+        // Right-handed +Y upward winding so road deck and beveled curbs are never backface-culled
+        indices.push(b0 + q, b1 + q, b0 + q + 1);
+        indices.push(b0 + q + 1, b1 + q, b1 + q + 1);
+      }
     }
   }
 
@@ -281,17 +327,28 @@ function buildRoadRibbonGeometry(
 
 function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): THREE.Mesh[] {
   const asphaltGeos: THREE.BufferGeometry[] = [];
+  const urbanAveGeos: THREE.BufferGeometry[] = [];
   const cycleGeos: THREE.BufferGeometry[] = [];
   const dirtGeos: THREE.BufferGeometry[] = [];
 
   for (const road of city.roads) {
     const isCycle = road.kind === 'cycleway';
     const isDirt = road.kind === 'dirt';
-    const yOffset = isDirt ? 0.18 : isCycle ? 0.14 : road.kind === 'primary' ? 0.12 : 0.09;
-    const geo = buildRoadRibbonGeometry(road.points, road.width, city.elevation, yOffset, isDirt);
+    const isSecondaryAve = road.kind === 'secondary';
+    const yOffset = isDirt
+      ? DIRT_SURFACE_OFFSET
+      : isCycle
+      ? ROAD_SURFACE_OFFSET + 0.02
+      : isSecondaryAve
+      ? ROAD_SURFACE_OFFSET + 0.015
+      : road.kind === 'primary'
+      ? ROAD_SURFACE_OFFSET + 0.01
+      : ROAD_SURFACE_OFFSET;
+    const geo = buildRoadRibbonGeometry(road.points, road.width, city.elevation, yOffset);
     if (!geo) continue;
     if (isDirt) dirtGeos.push(geo);
     else if (isCycle) cycleGeos.push(geo);
+    else if (isSecondaryAve) urbanAveGeos.push(geo);
     else asphaltGeos.push(geo);
   }
 
@@ -304,10 +361,28 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
       const mat = new THREE.MeshStandardMaterial({
         map: textures.asphaltMap,
         roughness: 0.85,
-        metalness: 0.05,
+        metalness: 0.04,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
+      });
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.receiveShadow = true;
+      meshes.push(mesh);
+    }
+  }
+
+  if (urbanAveGeos.length > 0) {
+    const merged = mergeGeometries(urbanAveGeos, false);
+    urbanAveGeos.forEach((g) => g.dispose());
+    if (merged) {
+      const mat = new THREE.MeshStandardMaterial({
+        map: textures.urbanAvenueMap,
+        roughness: 0.82,
+        metalness: 0.03,
+        polygonOffset: true,
+        polygonOffsetFactor: -2.5,
+        polygonOffsetUnits: -2.5,
       });
       const mesh = new THREE.Mesh(merged, mat);
       mesh.receiveShadow = true;
@@ -339,8 +414,8 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
     if (merged) {
       const mat = new THREE.MeshStandardMaterial({
         map: textures.dirtMap,
-        roughness: 0.92,
-        metalness: 0.02,
+        roughness: 0.94,
+        metalness: 0.01,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
@@ -357,13 +432,20 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
 function buildBuildingsMeshes(city: CityWorldData, textures: ProceduralTextureSet): THREE.Mesh[] {
   if (city.buildings.length === 0) return [];
 
-  // Group buildings by palette color to drastically reduce draw calls
-  const buckets = new Map<string, THREE.BufferGeometry[]>();
+  // Multi-part realistic Urbanismo apartment blocks: facade body + weathered moss-concrete roof + concrete foundation plinth
+  const facadeBuckets = new Map<string, THREE.BufferGeometry[]>();
+  const roofGeos: THREE.BufferGeometry[] = [];
+  const plinthGeos: THREE.BufferGeometry[] = [];
 
   for (const b of city.buildings) {
     if (b.polygon.length < 3) continue;
+    // Never render any building overlapping the enclosed cycling corridor
+    if (city.circuitPath && city.circuitPath.length >= 2) {
+      if (minDistToPointsPolyline(b.centerX, b.centerZ, city.circuitPath) < b.radius + CORRIDOR_HALF_WIDTH + 2.0) {
+        continue;
+      }
+    }
 
-    // Sample min ground height around footprint so hill-slope buildings sit solidly embedded
     let minY = sampleGroundHeight(city.elevation, b.centerX, b.centerZ);
     let maxY = minY;
     for (const p of b.polygon) {
@@ -372,7 +454,7 @@ function buildBuildingsMeshes(city: CityWorldData, textures: ProceduralTextureSe
       if (h > maxY) maxY = h;
     }
 
-    const embedDepth = 2.2;
+    const embedDepth = 2.4;
     const totalHeight = b.height + (maxY - minY) + embedDepth;
 
     const shape = new THREE.Shape();
@@ -382,35 +464,69 @@ function buildBuildingsMeshes(city: CityWorldData, textures: ProceduralTextureSe
     }
     shape.closePath();
 
-    const geo = new THREE.ExtrudeGeometry(shape, {
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
       depth: totalHeight,
-      bevelEnabled: true,
-      bevelSegments: 1,
+      bevelEnabled: false,
       steps: 1,
-      bevelSize: 0.25,
-      bevelThickness: 0.35,
     });
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(0, minY - embedDepth, 0);
+    bodyGeo.rotateX(-Math.PI / 2);
+    bodyGeo.translate(0, minY - embedDepth, 0);
 
-    // Normalize UVs slightly for crisp facade tiling
-    const uvAttr = geo.attributes.uv;
+    // Scale UVs cleanly so apartment stories & window bays align naturally to building size
+    const uvAttr = bodyGeo.attributes.uv;
     if (uvAttr) {
       for (let i = 0; i < uvAttr.count; i++) {
-        uvAttr.setXY(i, uvAttr.getX(i) * 0.06, uvAttr.getY(i) * 0.06);
+        uvAttr.setXY(i, uvAttr.getX(i) * 0.085, uvAttr.getY(i) * 0.068);
       }
     }
 
-    const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
-    if (nonIndexed !== geo) geo.dispose();
+    const nonIndexed = bodyGeo.index ? bodyGeo.toNonIndexed() : bodyGeo;
+    if (nonIndexed !== bodyGeo) bodyGeo.dispose();
 
-    const list = buckets.get(b.color) ?? [];
+    const list = facadeBuckets.get(b.color) ?? [];
     list.push(nonIndexed);
-    buckets.set(b.color, list);
+    facadeBuckets.set(b.color, list);
+
+    // Weathered olive-concrete roof cap & parapet rim sitting cleanly on top of each apartment block
+    const roofY = minY - embedDepth + totalHeight;
+    const roofGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.45,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      steps: 1,
+      bevelSize: 0.22,
+      bevelThickness: 0.12,
+    });
+    roofGeo.rotateX(-Math.PI / 2);
+    roofGeo.translate(0, roofY - 0.05, 0);
+    const roofUv = roofGeo.attributes.uv;
+    if (roofUv) {
+      for (let i = 0; i < roofUv.count; i++) {
+        roofUv.setXY(i, roofUv.getX(i) * 0.04, roofUv.getY(i) * 0.04);
+      }
+    }
+    const roofNonIdx = roofGeo.index ? roofGeo.toNonIndexed() : roofGeo;
+    if (roofNonIdx !== roofGeo) roofGeo.dispose();
+    roofGeos.push(roofNonIdx);
+
+    // Subtle concrete ground plinth collar
+    const plinthGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: maxY - minY + embedDepth + 0.65,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      steps: 1,
+      bevelSize: 0.28,
+      bevelThickness: 0.14,
+    });
+    plinthGeo.rotateX(-Math.PI / 2);
+    plinthGeo.translate(0, minY - embedDepth, 0);
+    const plinthNonIdx = plinthGeo.index ? plinthGeo.toNonIndexed() : plinthGeo;
+    if (plinthNonIdx !== plinthGeo) plinthGeo.dispose();
+    plinthGeos.push(plinthNonIdx);
   }
 
   const meshes: THREE.Mesh[] = [];
-  for (const [hexColor, geos] of buckets.entries()) {
+  for (const [hexColor, geos] of facadeBuckets.entries()) {
     const merged = mergeGeometries(geos, false);
     geos.forEach((g) => g.dispose());
     if (!merged) continue;
@@ -418,13 +534,44 @@ function buildBuildingsMeshes(city: CityWorldData, textures: ProceduralTextureSe
     const mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(hexColor),
       map: textures.buildingFacadeMap,
-      roughness: 0.62,
-      metalness: 0.14,
+      roughness: 0.78,
+      metalness: 0.06,
     });
     const mesh = new THREE.Mesh(merged, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     meshes.push(mesh);
+  }
+
+  if (roofGeos.length > 0) {
+    const mergedRoofs = mergeGeometries(roofGeos, false);
+    roofGeos.forEach((g) => g.dispose());
+    if (mergedRoofs) {
+      const mat = new THREE.MeshStandardMaterial({
+        map: textures.roofMap,
+        roughness: 0.92,
+        metalness: 0.03,
+      });
+      const mesh = new THREE.Mesh(mergedRoofs, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      meshes.push(mesh);
+    }
+  }
+
+  if (plinthGeos.length > 0) {
+    const mergedPlinths = mergeGeometries(plinthGeos, false);
+    plinthGeos.forEach((g) => g.dispose());
+    if (mergedPlinths) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x6b7075,
+        roughness: 0.9,
+        metalness: 0.04,
+      });
+      const mesh = new THREE.Mesh(mergedPlinths, mat);
+      mesh.receiveShadow = true;
+      meshes.push(mesh);
+    }
   }
 
   return meshes;
@@ -462,30 +609,63 @@ function isSpotClearForNature(
 
 function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
   const treePositions: Array<{ x: number; y: number; z: number; scale: number; tint: number }> = [];
+  const bushPositions: Array<{ x: number; y: number; z: number; scale: number; tint: number }> = [];
   const parks = city.areas.filter((a) => a.kind === 'park');
   const waters = city.areas.filter((a) => a.kind === 'water');
+  const maxTrees = 720;
+
+  // Spatial bucket index for O(1) tree spacing checks
+  const cellSize = 4.6;
+  const gridBuckets = new Map<string, Array<{ x: number; z: number }>>();
 
   const tryAddTree = (tx: number, tz: number, scaleBase: number, seed: number) => {
-    if (treePositions.length >= 440) return;
+    if (treePositions.length >= maxTrees) return;
     if (!isSpotClearForNature(tx, tz, city, waters)) return;
-    // Keep spaced from neighboring trees for natural clusters without ugly overlap
-    for (let i = Math.max(0, treePositions.length - 45); i < treePositions.length; i++) {
-      const existing = treePositions[i];
-      if (Math.hypot(tx - existing.x, tz - existing.z) < 5.5) return;
+    const cx = Math.floor(tx / cellSize);
+    const cz = Math.floor(tz / cellSize);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const cell = gridBuckets.get(`${cx + dx},${cz + dz}`);
+        if (!cell) continue;
+        for (const existing of cell) {
+          if (Math.hypot(tx - existing.x, tz - existing.z) < 4.5) return;
+        }
+      }
     }
+    const key = `${cx},${cz}`;
+    const arr = gridBuckets.get(key) ?? [];
+    arr.push({ x: tx, z: tz });
+    gridBuckets.set(key, arr);
+
+    const ty = sampleBenchTerrainHeight(city.elevation, city.roads, tx, tz);
+    const tint = Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1;
     treePositions.push({
       x: tx,
-      y: sampleGroundHeight(city.elevation, tx, tz),
+      y: ty,
       z: tz,
       scale: scaleBase,
-      tint: Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1,
+      tint,
     });
+
+    if (bushPositions.length < 380 && (treePositions.length % 2 === 0 || tint > 0.55)) {
+      const bx = tx + Math.cos(seed * 4.3) * 1.6;
+      const bz = tz + Math.sin(seed * 4.3) * 1.6;
+      if (isSpotClearForNature(bx, bz, city, waters)) {
+        bushPositions.push({
+          x: bx,
+          y: sampleBenchTerrainHeight(city.elevation, city.roads, bx, bz),
+          z: bz,
+          scale: 0.75 + tint * 0.65,
+          tint,
+        });
+      }
+    }
   };
 
-  // 1. Trees framing both sides of the enclosed circuit & surrounding slopes
+  // 1. Dense forest framing both sides of the enclosed cycling path & slopes
   if (city.circuitPath && city.circuitPath.length >= 2) {
     const path = city.circuitPath;
-    for (let i = 0; i < path.length - 1 && treePositions.length < 320; i++) {
+    for (let i = 0; i < path.length - 1 && treePositions.length < 440; i++) {
       const a = path[i];
       const b = path[i + 1];
       const dx = b.x - a.x;
@@ -494,7 +674,7 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
       if (len < 2) continue;
       const nx = -dz / len;
       const nz = dx / len;
-      const steps = Math.max(1, Math.floor(len / 14));
+      const steps = Math.max(1, Math.floor(len / 8.5));
 
       for (let s = 0; s < steps; s++) {
         const t = (s + 0.35) / steps;
@@ -502,21 +682,27 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
         const bz = a.z + dz * t;
         for (const side of [-1, 1]) {
           const jitter = Math.abs(Math.sin(bx * 0.17 + bz * 0.23 + side));
-          // Near perimeter trees (just outside barriers) + deeper hillside trees
-          const distNear = CORRIDOR_HALF_WIDTH + 4.5 + jitter * 9.5;
+          const distNear = CORRIDOR_HALF_WIDTH + 3.6 + jitter * 7.5;
           tryAddTree(
             bx + nx * distNear * side,
             bz + nz * distNear * side,
-            0.85 + jitter * 0.5,
+            0.88 + jitter * 0.55,
             i * 7 + s * 3 + side
           );
+          const distMid = CORRIDOR_HALF_WIDTH + 13.5 + ((jitter * 5.7) % 1) * 14;
+          tryAddTree(
+            bx + nx * distMid * side + Math.cos(i + s) * 3.5,
+            bz + nz * distMid * side + Math.sin(i - s) * 3.5,
+            0.95 + jitter * 0.65,
+            i * 11 + s * 5 + side
+          );
           if ((i + s) % 2 === 0) {
-            const distFar = CORRIDOR_HALF_WIDTH + 18 + ((jitter * 7.3) % 1) * 26;
+            const distFar = CORRIDOR_HALF_WIDTH + 30 + ((jitter * 9.3) % 1) * 28;
             tryAddTree(
-              bx + nx * distFar * side + Math.cos(i + s) * 4,
-              bz + nz * distFar * side + Math.sin(i - s) * 4,
-              0.95 + jitter * 0.65,
-              i * 11 + s * 5 + side
+              bx + nx * distFar * side + Math.sin(i * 1.7 + s) * 5,
+              bz + nz * distFar * side + Math.cos(i * 1.3 - s) * 5,
+              1.0 + jitter * 0.7,
+              i * 17 + s * 9 + side
             );
           }
         }
@@ -524,7 +710,7 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
     }
   }
 
-  // 2. Place trees inside real parks
+  // 2. Dense woodland inside real forest parks (bosque norte & bosque sur)
   for (const park of parks) {
     let minX = Infinity,
       maxX = -Infinity,
@@ -536,34 +722,45 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
       if (p.z < minZ) minZ = p.z;
       if (p.z > maxZ) maxZ = p.z;
     }
-    const step = 18;
-    for (let x = minX + 6; x < maxX - 6 && treePositions.length < 400; x += step) {
-      for (let z = minZ + 6; z < maxZ - 6 && treePositions.length < 400; z += step) {
-        const jx = x + Math.sin(x * 0.37 + z) * 4.5;
-        const jz = z + Math.cos(z * 0.41 - x) * 4.5;
+    const step = 14;
+    for (let x = minX + 5; x < maxX - 5 && treePositions.length < 620; x += step) {
+      for (let z = minZ + 5; z < maxZ - 5 && treePositions.length < 620; z += step) {
+        const jx = x + Math.sin(x * 0.37 + z) * 4.8;
+        const jz = z + Math.cos(z * 0.41 - x) * 4.8;
         if (!pointInPolygon(jx, jz, park.polygon)) continue;
-        tryAddTree(jx, jz, 0.85 + Math.abs(Math.sin(jx * 1.7 + jz)) * 0.45, jx * 0.13 + jz * 0.17);
+        tryAddTree(jx, jz, 0.88 + Math.abs(Math.sin(jx * 1.7 + jz)) * 0.55, jx * 0.13 + jz * 0.17);
       }
     }
   }
 
-  // 3. Boulevard & hillside trees along city roads
+  // 3. Natural wooded mountain pockets surrounding the Urbanismo & ravines
+  for (let gx = -440; gx <= 380 && treePositions.length < maxTrees; gx += 22) {
+    for (let gz = -360; gz <= 260 && treePositions.length < maxTrees; gz += 22) {
+      const forestPatch = Math.sin(gx * 0.019 + 0.7) * Math.cos(gz * 0.023 - 0.4);
+      if (forestPatch < -0.15) continue;
+      const jx = gx + Math.sin(gx * 0.31 + gz * 0.19) * 7.5;
+      const jz = gz + Math.cos(gz * 0.29 - gx * 0.21) * 7.5;
+      tryAddTree(jx, jz, 0.9 + Math.abs(forestPatch) * 0.55, gx * 0.09 + gz * 0.11);
+    }
+  }
+
+  // 4. Boulevard & hillside trees along city roads
   for (const road of city.roads) {
-    for (let i = 0; i < road.points.length - 1 && treePositions.length < 440; i += 2) {
+    for (let i = 0; i < road.points.length - 1 && treePositions.length < maxTrees; i++) {
       const a = road.points[i];
       const b = road.points[i + 1];
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const len = Math.hypot(dx, dz);
-      if (len < 10) continue;
+      if (len < 8) continue;
       const nx = -dz / len;
       const nz = dx / len;
-      const side = i % 4 === 0 ? 1 : -1;
-      const offset = road.width * 0.5 + 5.0 + (i % 3) * 3.5;
+      const side = i % 2 === 0 ? 1 : -1;
+      const offset = road.width * 0.5 + 4.8 + (i % 3) * 3.5;
       tryAddTree(
         (a.x + b.x) * 0.5 + nx * offset * side,
         (a.z + b.z) * 0.5 + nz * offset * side,
-        0.82 + (i % 4) * 0.13,
+        0.84 + (i % 4) * 0.13,
         i * 0.31
       );
     }
@@ -571,91 +768,320 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
 
   if (treePositions.length === 0) return [];
 
-  // Composite 4-part organic tree: Trunk + lower/mid/upper leafy foliage clusters
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.36, 3.6, 7);
-  trunkGeo.translate(0, 1.7, 0);
+  // Split trees into tropical broadleaf canopies + mountain pines matching real slopes
+  const broadTrees = treePositions.filter((_, idx) => idx % 3 !== 0);
+  const pineTrees = treePositions.filter((_, idx) => idx % 3 === 0);
+
+  const objects: THREE.Object3D[] = [];
   const trunkMat = new THREE.MeshStandardMaterial({
-    color: 0x563c2d,
+    color: 0x523929,
     roughness: 0.94,
     metalness: 0.0,
   });
-
   const canopyMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.84,
-    metalness: 0.02,
+    roughness: 0.88,
+    metalness: 0.01,
   });
-
-  const lowGeo = new THREE.IcosahedronGeometry(1.95, 1);
-  lowGeo.scale(1.12, 0.8, 1.08);
-  lowGeo.translate(0.18, 4.1, -0.1);
-
-  const midGeo = new THREE.IcosahedronGeometry(1.55, 1);
-  midGeo.scale(1.05, 0.88, 1.1);
-  midGeo.translate(-0.22, 5.2, 0.15);
-
-  const topGeo = new THREE.IcosahedronGeometry(1.12, 1);
-  topGeo.scale(1.0, 0.92, 1.0);
-  topGeo.translate(0.05, 6.25, 0.0);
-
-  const count = treePositions.length;
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
-  const crownsLow = new THREE.InstancedMesh(lowGeo, canopyMat, count);
-  const crownsMid = new THREE.InstancedMesh(midGeo, canopyMat, count);
-  const crownsTop = new THREE.InstancedMesh(topGeo, canopyMat, count);
-
-  trunks.castShadow = true;
-  crownsLow.castShadow = true;
-  crownsMid.castShadow = true;
-  crownsTop.castShadow = true;
-  crownsLow.receiveShadow = true;
-  crownsMid.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
 
-  for (let i = 0; i < count; i++) {
-    const t = treePositions[i];
-    dummy.position.set(t.x, t.y - 0.2, t.z);
-    dummy.rotation.set(
-      (t.tint - 0.5) * 0.06,
-      (i * 1.37) % (Math.PI * 2),
-      ((t.tint * 3.1) % 1 - 0.5) * 0.06
-    );
-    dummy.scale.set(t.scale, t.scale * (0.92 + t.tint * 0.24), t.scale);
-    dummy.updateMatrix();
+  if (broadTrees.length > 0) {
+    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.36, 3.6, 6);
+    trunkGeo.translate(0, 1.7, 0);
 
-    trunks.setMatrixAt(i, dummy.matrix);
-    crownsLow.setMatrixAt(i, dummy.matrix);
-    crownsMid.setMatrixAt(i, dummy.matrix);
-    crownsTop.setMatrixAt(i, dummy.matrix);
+    const lowGeo = new THREE.IcosahedronGeometry(1.95, 1);
+    lowGeo.scale(1.15, 0.78, 1.1);
+    lowGeo.translate(0.18, 4.1, -0.1);
+    const midGeo = new THREE.IcosahedronGeometry(1.55, 1);
+    midGeo.scale(1.06, 0.86, 1.12);
+    midGeo.translate(-0.22, 5.2, 0.15);
+    const topGeo = new THREE.IcosahedronGeometry(1.12, 1);
+    topGeo.scale(1.0, 0.9, 1.0);
+    topGeo.translate(0.05, 6.25, 0.0);
 
-    // Rich tropical olive/forest/emerald foliage palette variation
-    const hue = 0.27 + (t.tint - 0.5) * 0.07;
-    const sat = 0.42 + (t.tint * 0.14);
-    const light = 0.25 + (t.tint * 0.09);
-    color.setHSL(hue, sat, light);
-    crownsLow.setColorAt(i, color);
-    color.setHSL(hue + 0.01, sat, light + 0.04);
-    crownsMid.setColorAt(i, color);
-    color.setHSL(hue + 0.015, sat + 0.04, light + 0.08);
-    crownsTop.setColorAt(i, color);
+    const mergedCanopyGeo = mergeGeometries([lowGeo, midGeo, topGeo], false);
+    lowGeo.dispose();
+    midGeo.dispose();
+    topGeo.dispose();
+
+    if (mergedCanopyGeo) {
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, broadTrees.length);
+      const canopies = new THREE.InstancedMesh(mergedCanopyGeo, canopyMat, broadTrees.length);
+      trunks.castShadow = false;
+      canopies.castShadow = true;
+      canopies.receiveShadow = true;
+
+      for (let i = 0; i < broadTrees.length; i++) {
+        const t = broadTrees[i];
+        dummy.position.set(t.x, t.y - 0.2, t.z);
+        dummy.rotation.set(
+          (t.tint - 0.5) * 0.06,
+          (i * 1.37) % (Math.PI * 2),
+          ((t.tint * 3.1) % 1 - 0.5) * 0.06
+        );
+        dummy.scale.set(t.scale, t.scale * (0.92 + t.tint * 0.24), t.scale);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(i, dummy.matrix);
+        canopies.setMatrixAt(i, dummy.matrix);
+
+        // Deep olive/chaparral hillside tones
+        const hue = 0.26 + (t.tint - 0.5) * 0.06;
+        const sat = 0.36 + t.tint * 0.14;
+        const light = 0.22 + t.tint * 0.09;
+        color.setHSL(hue, sat, light);
+        canopies.setColorAt(i, color);
+      }
+
+      trunks.instanceMatrix.needsUpdate = true;
+      canopies.instanceMatrix.needsUpdate = true;
+      if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
+      trunks.computeBoundingSphere();
+      canopies.computeBoundingSphere();
+      objects.push(trunks, canopies);
+    }
   }
 
-  trunks.instanceMatrix.needsUpdate = true;
-  crownsLow.instanceMatrix.needsUpdate = true;
-  crownsMid.instanceMatrix.needsUpdate = true;
-  crownsTop.instanceMatrix.needsUpdate = true;
-  if (crownsLow.instanceColor) crownsLow.instanceColor.needsUpdate = true;
-  if (crownsMid.instanceColor) crownsMid.instanceColor.needsUpdate = true;
-  if (crownsTop.instanceColor) crownsTop.instanceColor.needsUpdate = true;
+  if (pineTrees.length > 0) {
+    const pTrunkGeo = new THREE.CylinderGeometry(0.14, 0.28, 4.2, 6);
+    pTrunkGeo.translate(0, 2.0, 0);
 
-  trunks.computeBoundingSphere();
-  crownsLow.computeBoundingSphere();
-  crownsMid.computeBoundingSphere();
-  crownsTop.computeBoundingSphere();
+    const tier1 = new THREE.ConeGeometry(1.75, 2.9, 7);
+    tier1.translate(0, 4.0, 0);
+    const tier2 = new THREE.ConeGeometry(1.38, 2.6, 7);
+    tier2.translate(0, 5.7, 0);
+    const tier3 = new THREE.ConeGeometry(0.92, 2.1, 7);
+    tier3.translate(0, 7.2, 0);
+    const mergedPineGeo = mergeGeometries([tier1, tier2, tier3], false);
+    tier1.dispose();
+    tier2.dispose();
+    tier3.dispose();
 
-  return [trunks, crownsLow, crownsMid, crownsTop];
+    if (mergedPineGeo) {
+      const pTrunks = new THREE.InstancedMesh(pTrunkGeo, trunkMat, pineTrees.length);
+      const pCanopies = new THREE.InstancedMesh(mergedPineGeo, canopyMat, pineTrees.length);
+      pTrunks.castShadow = false;
+      pCanopies.castShadow = true;
+      pCanopies.receiveShadow = true;
+
+      for (let i = 0; i < pineTrees.length; i++) {
+        const t = pineTrees[i];
+        dummy.position.set(t.x, t.y - 0.2, t.z);
+        dummy.rotation.set(
+          (t.tint - 0.5) * 0.05,
+          (i * 1.91) % (Math.PI * 2),
+          ((t.tint * 2.7) % 1 - 0.5) * 0.05
+        );
+        dummy.scale.set(t.scale * 0.92, t.scale * (1.05 + t.tint * 0.28), t.scale * 0.92);
+        dummy.updateMatrix();
+        pTrunks.setMatrixAt(i, dummy.matrix);
+        pCanopies.setMatrixAt(i, dummy.matrix);
+
+        const hue = 0.28 + (t.tint - 0.5) * 0.05;
+        const sat = 0.34 + t.tint * 0.12;
+        const light = 0.18 + t.tint * 0.08;
+        color.setHSL(hue, sat, light);
+        pCanopies.setColorAt(i, color);
+      }
+
+      pTrunks.instanceMatrix.needsUpdate = true;
+      pCanopies.instanceMatrix.needsUpdate = true;
+      if (pCanopies.instanceColor) pCanopies.instanceColor.needsUpdate = true;
+      pTrunks.computeBoundingSphere();
+      pCanopies.computeBoundingSphere();
+      objects.push(pTrunks, pCanopies);
+    }
+  }
+
+  if (bushPositions.length > 0) {
+    const bushGeo = new THREE.DodecahedronGeometry(0.95, 1);
+    bushGeo.scale(1.25, 0.72, 1.2);
+    bushGeo.translate(0, 0.42, 0);
+    const bushInst = new THREE.InstancedMesh(bushGeo, canopyMat, bushPositions.length);
+    bushInst.castShadow = false;
+    bushInst.receiveShadow = true;
+
+    for (let i = 0; i < bushPositions.length; i++) {
+      const b = bushPositions[i];
+      dummy.position.set(b.x, b.y - 0.1, b.z);
+      dummy.rotation.set(0, (i * 2.13) % (Math.PI * 2), 0);
+      dummy.scale.set(b.scale, b.scale * (0.85 + b.tint * 0.3), b.scale);
+      dummy.updateMatrix();
+      bushInst.setMatrixAt(i, dummy.matrix);
+
+      color.setHSL(0.25 + (b.tint - 0.5) * 0.05, 0.38, 0.2 + b.tint * 0.09);
+      bushInst.setColorAt(i, color);
+    }
+
+    bushInst.instanceMatrix.needsUpdate = true;
+    if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+    bushInst.computeBoundingSphere();
+    objects.push(bushInst);
+  }
+
+  return objects;
+}
+
+function buildUrbanismoLandmarks(city: CityWorldData): THREE.Object3D[] {
+  const objects: THREE.Object3D[] = [];
+
+  // 1. Redoma Comuna Roundabout Central Island + Iconic Spreading Shade Tree (image_db2657ee.png)
+  const rx = 105;
+  const rz = 4;
+  const ry = sampleRideSurfaceHeight(city.elevation, city.roads, rx, rz);
+  const roundabout = new THREE.Group();
+  roundabout.position.set(rx, ry, rz);
+
+  const curbMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(5.2, 5.5, 0.55, 24),
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.88 })
+  );
+  curbMesh.position.y = 0.15;
+  curbMesh.receiveShadow = true;
+
+  const lawnMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.6, 4.6, 0.25, 24),
+    new THREE.MeshStandardMaterial({ color: 0x456b32, roughness: 0.94 })
+  );
+  lawnMesh.position.y = 0.38;
+  lawnMesh.receiveShadow = true;
+
+  const samanTrunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.45, 0.72, 4.2, 8),
+    new THREE.MeshStandardMaterial({ color: 0x4a3426, roughness: 0.95 })
+  );
+  samanTrunk.position.y = 2.4;
+
+  const c1 = new THREE.IcosahedronGeometry(3.8, 1);
+  c1.scale(1.45, 0.55, 1.35);
+  c1.translate(0, 5.4, 0);
+  const c2 = new THREE.IcosahedronGeometry(2.6, 1);
+  c2.scale(1.3, 0.58, 1.25);
+  c2.translate(-2.2, 4.7, 1.4);
+  const c3 = new THREE.IcosahedronGeometry(2.5, 1);
+  c3.scale(1.28, 0.56, 1.28);
+  c3.translate(2.3, 4.8, -1.2);
+  const mergedSamanCrown = mergeGeometries([c1, c2, c3], false);
+  c1.dispose();
+  c2.dispose();
+  c3.dispose();
+  if (mergedSamanCrown) {
+    const crownMesh = new THREE.Mesh(
+      mergedSamanCrown,
+      new THREE.MeshStandardMaterial({ color: 0x2f5425, roughness: 0.88 })
+    );
+    crownMesh.castShadow = true;
+    crownMesh.receiveShadow = true;
+    roundabout.add(crownMesh);
+  }
+  roundabout.add(curbMesh, lawnMesh, samanTrunk);
+  objects.push(roundabout);
+
+  // 2. White Community Event Tents (Carpas Blancas) along Comuna plaza (image_db2657ee.png)
+  const tentSpots = [
+    { x: 84, z: 6, rot: 0.22 },
+    { x: 90, z: 14, rot: 0.25 },
+    { x: 76, z: 14, rot: 0.18 },
+    { x: 118, z: 10, rot: -0.3 },
+  ];
+  const tentRoofMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.65,
+    metalness: 0.05,
+  });
+  const tentPoleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.4 });
+  const tentRoofGeo = new THREE.ConeGeometry(3.1, 1.45, 4);
+  tentRoofGeo.rotateY(Math.PI / 4);
+  const tentLegGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.3, 6);
+
+  for (const ts of tentSpots) {
+    const ty = sampleBenchTerrainHeight(city.elevation, city.roads, ts.x, ts.z);
+    const tent = new THREE.Group();
+    tent.position.set(ts.x, ty, ts.z);
+    tent.rotation.y = ts.rot;
+    const roof = new THREE.Mesh(tentRoofGeo, tentRoofMat);
+    roof.position.y = 2.95;
+    roof.castShadow = true;
+    tent.add(roof);
+    for (const lx of [-1.75, 1.75]) {
+      for (const lz of [-1.75, 1.75]) {
+        const leg = new THREE.Mesh(tentLegGeo, tentPoleMat);
+        leg.position.set(lx, 1.15, lz);
+        tent.add(leg);
+      }
+    }
+    objects.push(tent);
+  }
+
+  // 3. High-Voltage Steel Lattice Transmission Tower overlooking Terraza D & Urbanismo (image_db2657ee.png)
+  const tx = 315;
+  const tz = -52;
+  const ty = sampleBenchTerrainHeight(city.elevation, city.roads, tx, tz);
+  const tower = new THREE.Group();
+  tower.position.set(tx, ty - 0.5, tz);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.42,
+    metalness: 0.78,
+    wireframe: true,
+  });
+  const solidSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.45,
+    metalness: 0.75,
+  });
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 3.8, 36, 4, 8), steelMat);
+  mast.position.y = 18;
+  const crossArm1 = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.7, 1.2), solidSteelMat);
+  crossArm1.position.y = 26;
+  const crossArm2 = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.6, 1.0), solidSteelMat);
+  crossArm2.position.y = 32;
+  tower.add(mast, crossArm1, crossArm2);
+  objects.push(tower);
+
+  // 4. Boulevard Streetlight Poles along Av. Urbanismo Felipe Acosta
+  const ave = city.roads.find((r) => r.id === 'fa-av-acosta');
+  if (ave && ave.points.length >= 2) {
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 });
+    const lampMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+    });
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.13, 6.2, 6);
+    const armGeo = new THREE.BoxGeometry(1.4, 0.1, 0.1);
+    const bulbGeo = new THREE.BoxGeometry(0.42, 0.12, 0.24);
+
+    for (let i = 0; i < ave.points.length - 1; i++) {
+      const a = ave.points[i];
+      const b = ave.points[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = -dz / len;
+      const nz = dx / len;
+      const px = (a.x + b.x) * 0.5 + nx * (ave.width * 0.5 + 0.75);
+      const pz = (a.z + b.z) * 0.5 + nz * (ave.width * 0.5 + 0.75);
+      const py = sampleBenchTerrainHeight(city.elevation, city.roads, px, pz);
+
+      const post = new THREE.Group();
+      post.position.set(px, py, pz);
+      post.rotation.y = Math.atan2(-dx, -dz);
+
+      const shaft = new THREE.Mesh(poleGeo, poleMat);
+      shaft.position.y = 3.1;
+      const arm = new THREE.Mesh(armGeo, poleMat);
+      arm.position.set(-0.65, 6.1, 0);
+      const bulb = new THREE.Mesh(bulbGeo, lampMat);
+      bulb.position.set(-1.25, 6.02, 0);
+      post.add(shaft, arm, bulb);
+      objects.push(post);
+    }
+  }
+
+  return objects;
 }
 
 function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
@@ -665,7 +1091,7 @@ function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
   const waters = city.areas.filter((a) => a.kind === 'water');
   const rocks: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number; tone: number }> = [];
 
-  for (let i = 0; i < path.length - 1 && rocks.length < 180; i++) {
+  for (let i = 0; i < path.length - 1 && rocks.length < 110; i++) {
     const a = path[i];
     const b = path[i + 1];
     const dx = b.x - a.x;
@@ -677,13 +1103,13 @@ function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
 
     for (const side of [-1, 1]) {
       const seed = Math.abs(Math.sin(a.x * 0.31 + a.z * 0.47 + side * 1.9));
-      if (seed < 0.35) continue;
-      const offset = CORRIDOR_HALF_WIDTH + 2.4 + seed * 11.0;
+      if (seed < 0.45) continue;
+      const offset = CORRIDOR_HALF_WIDTH + 2.6 + seed * 10.5;
       const rx = (a.x + b.x) * 0.5 + nx * offset * side;
       const rz = (a.z + b.z) * 0.5 + nz * offset * side;
       if (!isSpotClearForNature(rx, rz, city, waters)) continue;
 
-      const ry = sampleGroundHeight(city.elevation, rx, rz);
+      const ry = sampleBenchTerrainHeight(city.elevation, city.roads, rx, rz);
       rocks.push({
         x: rx,
         y: ry - 0.18,
@@ -707,7 +1133,7 @@ function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
   });
 
   const inst = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
-  inst.castShadow = true;
+  inst.castShadow = false;
   inst.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
@@ -721,7 +1147,6 @@ function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
 
-    // Warm ochre-gray stone variation
     color.setRGB(
       0.42 + r.tone * 0.14,
       0.39 + r.tone * 0.12,
@@ -765,7 +1190,7 @@ function buildCheckpoints(city: CityWorldData): THREE.Group[] {
 
   for (const cp of city.checkpoints) {
     const g = new THREE.Group();
-    const y = sampleGroundHeight(city.elevation, cp.x, cp.z);
+    const y = sampleRideSurfaceHeight(city.elevation, city.roads, cp.x, cp.z);
     g.position.set(cp.x, y, cp.z);
 
     const ring = new THREE.Mesh(ringGeo, ringMat.clone());
@@ -786,6 +1211,160 @@ function buildCheckpoints(city: CityWorldData): THREE.Group[] {
   }
 
   return groups;
+}
+
+function createGateBannerTexture(label: string, accentColor: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 512, 128);
+
+  // Checkered borders on left & right
+  const sq = 16;
+  for (let side = 0; side < 2; side++) {
+    const startX = side === 0 ? 0 : 416;
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 6; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? '#f8fafc' : '#1e293b';
+        ctx.fillRect(startX + c * sq, r * sq, sq, sq);
+      }
+    }
+  }
+
+  ctx.fillStyle = accentColor;
+  ctx.fillRect(96, 8, 320, 8);
+  ctx.fillRect(96, 112, 320, 8);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 46px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 256, 66);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createCheckeredLineTexture(primary: string, secondary: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const cols = 16;
+  const rows = 4;
+  const cw = 256 / cols;
+  const ch = 64 / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? primary : secondary;
+      ctx.fillRect(c * cw, r * ch, cw, ch);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildGateArch(
+  x: number,
+  z: number,
+  heading: number,
+  city: CityWorldData,
+  label: string,
+  accentHex: string,
+  linePrimary: string,
+  lineSecondary: string
+): THREE.Group {
+  const g = new THREE.Group();
+  const y = sampleRideSurfaceHeight(city.elevation, city.roads, x, z);
+  g.position.set(x, y, z);
+  g.rotation.y = heading;
+
+  const span = 7.4;
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.7,
+  });
+  const bannerMat = new THREE.MeshStandardMaterial({
+    map: createGateBannerTexture(label, accentHex),
+    roughness: 0.5,
+    metalness: 0.1,
+  });
+  const lineMat = new THREE.MeshStandardMaterial({
+    map: createCheckeredLineTexture(linePrimary, lineSecondary),
+    roughness: 0.78,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
+  });
+
+  const postGeo = new THREE.CylinderGeometry(0.18, 0.22, 4.4, 8);
+  const leftPost = new THREE.Mesh(postGeo, postMat);
+  leftPost.position.set(-span / 2, 2.2, 0);
+  const rightPost = new THREE.Mesh(postGeo, postMat);
+  rightPost.position.set(span / 2, 2.2, 0);
+
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(span + 0.5, 1.15, 0.24), bannerMat);
+  banner.position.set(0, 4.15, 0);
+
+  const groundStrip = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.6, 1.45), lineMat);
+  groundStrip.rotation.x = -Math.PI / 2;
+  groundStrip.position.set(0, 0.035, 0);
+
+  g.add(leftPost, rightPost, banner, groundStrip);
+  return g;
+}
+
+function buildStartAndFinishGates(city: CityWorldData): THREE.Group[] {
+  const gates: THREE.Group[] = [];
+  const path = city.circuitPath;
+  if (!path || path.length < 4) return gates;
+
+  // 1. Start Line (Línea de Salida) placed 14m ahead of spawn along initial heading so all 4 grid rows sit clearly behind it
+  const sHeading = city.spawn.heading;
+  const fx = -Math.sin(sHeading);
+  const fz = -Math.cos(sHeading);
+  gates.push(
+    buildGateArch(
+      city.spawn.x + fx * 14.0,
+      city.spawn.z + fz * 14.0,
+      sHeading,
+      city,
+      'SALIDA · LA FUGA',
+      '#10b981',
+      '#f8fafc',
+      '#10b981'
+    )
+  );
+
+  // 2. Finish Line (Línea Final) placed at final checkpoint arrival
+  const lastCp = city.checkpoints[city.checkpoints.length - 1];
+  const prevRef = path[path.length - 3] ?? path[0];
+  if (lastCp) {
+    const fdx = lastCp.x - prevRef.x;
+    const fdz = lastCp.z - prevRef.z;
+    const fHeading = Math.hypot(fdx, fdz) > 0.5 ? Math.atan2(-fdx, -fdz) : sHeading;
+    gates.push(
+      buildGateArch(
+        lastCp.x,
+        lastCp.z,
+        fHeading,
+        city,
+        'META · FINAL',
+        '#f59e0b',
+        '#ffffff',
+        '#0f172a'
+      )
+    );
+  }
+
+  return gates;
 }
 
 export function buildCityScene(
@@ -809,11 +1388,24 @@ export function buildCityScene(
   for (const t of buildInstancedTrees(city)) {
     group.add(t);
   }
+  for (const landmark of buildUrbanismoLandmarks(city)) {
+    group.add(landmark);
+  }
   for (const rock of buildTerrainRocks(city)) {
     group.add(rock);
   }
   for (const barrier of buildRouteBarriers(city, textures.dirtMap.anisotropy || 1)) {
     group.add(barrier);
+  }
+  const { objects: signObjects, textures: signTextures } = buildTrailAndUrbanSigns(
+    city,
+    textures.dirtMap.anisotropy || 1
+  );
+  for (const sign of signObjects) {
+    group.add(sign);
+  }
+  for (const gate of buildStartAndFinishGates(city)) {
+    group.add(gate);
   }
 
   const checkpointMeshes = buildCheckpoints(city);
@@ -825,6 +1417,7 @@ export function buildCityScene(
     group,
     checkpointMeshes,
     dispose: () => {
+      signTextures.forEach((t) => t.dispose());
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();

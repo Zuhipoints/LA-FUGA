@@ -1,27 +1,57 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Bell,
   Camera,
   ChevronDown,
   ChevronUp,
+  Coins,
   Flag,
-  Home,
-  MapPin,
+  LogOut,
   Minus,
   Moon,
   Plus,
   RotateCcw,
   Sun,
   Sunset,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { BikeAudioEngine } from './audio/bikeAudio';
 import { BikeWorldCanvas } from './components/BikeWorldCanvas';
-import { CitySelectorModal } from './components/CitySelectorModal';
+import { CoinShopModal } from './components/CoinShopModal';
 import { MainMenuOverlay } from './components/MainMenuOverlay';
 import { Minimap } from './components/Minimap';
+import { ModificationsModal } from './components/ModificationsModal';
+import { auth } from './firebase';
 import type { BikeInputState } from './physics/bikePhysics';
+import {
+  abandonMultiplayerMatch,
+  claimMultiplayerPrize,
+  claimOrReleaseCustomName,
+  clearUserActiveMatch,
+  computeRandomizedSlotMap,
+  createAndJoinMatchRoom,
+  ensureUserProfile,
+  finishMultiplayerRace,
+  joinMatchRoom,
+  leaveWaitingRoom,
+  payEntryAndMarkReady,
+  purchasePrototypeCoinPack,
+  purchaseShopItem,
+  saveUserLoadout,
+  selectTeamInLobby,
+  signInWithGoogle,
+  signOutUser,
+  submitLeaderboardRecord,
+  subscribeMatchRoom,
+  subscribeTopLeaderboard,
+  subscribeToUserProfile,
+  subscribeWaitingMatches,
+  syncPlayerTelemetry,
+  type ShopCategory,
+} from './services/gameStore';
 import type {
   BikeTelemetry,
   CameraMode,
@@ -30,6 +60,17 @@ import type {
   TimeOfDay,
 } from './types/city';
 import { DEFAULT_LOADOUT, type PlayerLoadout } from './types/customization';
+import {
+  getPrizeForPlacement,
+  TEAM_CONFIG,
+  type LeaderboardEntryDoc,
+  type MatchPlayerDoc,
+  type MatchRoomDoc,
+  type PhaseSize,
+  type PlayMode,
+  type TeamId,
+  type UserProfileDoc,
+} from './types/multiplayer';
 import { PRESET_CITIES } from './world/presetCities';
 import { sampleGroundHeight } from './world/terrainMath';
 
@@ -57,35 +98,436 @@ function formatClock(seconds: number): string {
 }
 
 export default function App() {
-  const [city, setCity] = useState<CityWorldData>(PRESET_CITIES[0]);
+  const city: CityWorldData = PRESET_CITIES[0];
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('morning');
   const gameMode: GameMode = 'circuit';
   const [inMenu, setInMenu] = useState(true);
   const [showRiderInMenu, setShowRiderInMenu] = useState(true);
-  const [loadout, setLoadout] = useState<PlayerLoadout>(loadSavedLoadout);
+
+  const [equippedLoadout, setEquippedLoadout] = useState<PlayerLoadout>(loadSavedLoadout);
+  const [previewLoadout, setPreviewLoadout] = useState<PlayerLoadout>(loadSavedLoadout);
+
   const [muted, setMuted] = useState(false);
   const [dockOpen, setDockOpen] = useState(true);
-  const [cityModalOpen, setCityModalOpen] = useState(false);
   const [showTouchControls, setShowTouchControls] = useState(false);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
+
+  // Auth & Firestore Profile State
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfileDoc | null>(null);
+
+  // Modes, Coin Shop, Modifications, Leaderboard & Countdown State
+  const [coinShopOpen, setCoinShopOpen] = useState(false);
+  const [modsModalOpen, setModsModalOpen] = useState(false);
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntryDoc[]>([]);
+  const [countdownSeconds, setCountdownSeconds] = useState(0);
+  const [goFlash, setGoFlash] = useState(false);
+  const [soloGridSlot, setSoloGridSlot] = useState(0);
+
+  const [playMode, setPlayMode] = useState<PlayMode>('solo');
+  const [selectedPhase, setSelectedPhase] = useState<PhaseSize>(3);
+  const [selectedTeam, setSelectedTeam] = useState<TeamId>('ambar');
+  const [waitingRooms, setWaitingRooms] = useState<MatchRoomDoc[]>([]);
+  const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
+  const [activeMatch, setActiveMatch] = useState<MatchRoomDoc | null>(null);
+  const [matchPlayers, setMatchPlayers] = useState<MatchPlayerDoc[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [uiError, setUiError] = useState<string | null>(null);
+
+  // End-of-race Finish State & Metrics (Solo + Multiplayer)
+  const [raceCompleted, setRaceCompleted] = useState(false);
+  const [finishLapSeconds, setFinishLapSeconds] = useState(0);
+  const [finishPlaySeconds, setFinishPlaySeconds] = useState(0);
+  const [finishDistanceMeters, setFinishDistanceMeters] = useState(0);
+  const [multiplayerOutcome, setMultiplayerOutcome] = useState<{
+    place: number;
+    prize: number;
+  } | null>(null);
 
   const audioEngine = useMemo(() => new BikeAudioEngine(), []);
   const virtualInputRef = useRef<Partial<BikeInputState>>({});
   const gearCommandRef = useRef({ delta: 0, resetTrigger: 0, recoverTrigger: 0 });
+  const finishHandledRef = useRef(false);
+  const startedRaceMatchIdRef = useRef<string | null>(null);
+  const raceStartTimestampRef = useRef<number>(Date.now());
 
-  const handleChangeLoadout = useCallback((next: PlayerLoadout) => {
-    setLoadout(next);
+  // Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setProfile(null);
+        setActiveMatchId(null);
+        setActiveMatch(null);
+        setMatchPlayers([]);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Load & subscribe to user profile once authenticated
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    let unsubProfile: (() => void) | undefined;
+    let cancelled = false;
+
+    ensureUserProfile(authUser)
+      .then((initial) => {
+        if (cancelled) return;
+        setProfile(initial);
+        setEquippedLoadout(initial.loadout);
+        setPreviewLoadout(initial.loadout);
+        if (initial.activeMatchId) {
+          setActiveMatchId(initial.activeMatchId);
+          setPlayMode('multiplayer');
+        }
+        unsubProfile = subscribeToUserProfile(authUser.uid, (next) => {
+          if (next) {
+            setProfile(next);
+            setEquippedLoadout(next.loadout);
+          }
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setUiError(err instanceof Error ? err.message : 'Error al cargar perfil.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      unsubProfile?.();
+    };
+  }, [authReady, authUser]);
+
+  // Subscribe to Top 10 Leaderboard while signed in
+  useEffect(() => {
+    if (!authReady || !authUser) {
+      setLeaderboardEntries([]);
+      return;
+    }
+    return subscribeTopLeaderboard(setLeaderboardEntries);
+  }, [authReady, authUser]);
+
+  // 10-second Pre-Race Countdown timer
+  useEffect(() => {
+    if (inMenu || countdownSeconds <= 0) return;
+    if (countdownSeconds <= 3) {
+      audioEngine.playCheckpoint(false);
+    }
+    const id = window.setTimeout(() => {
+      if (countdownSeconds === 1) {
+        audioEngine.playCheckpoint(true);
+        setCountdownSeconds(0);
+        setGoFlash(true);
+      } else {
+        setCountdownSeconds((prev) => Math.max(0, prev - 1));
+      }
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [inMenu, countdownSeconds, audioEngine]);
+
+  useEffect(() => {
+    if (!goFlash) return;
+    const id = window.setTimeout(() => setGoFlash(false), 1800);
+    return () => window.clearTimeout(id);
+  }, [goFlash]);
+
+  // Subscribe to open waiting rooms only while browsing multiplayer lobby
+  useEffect(() => {
+    if (!authReady || !authUser || !inMenu || playMode !== 'multiplayer' || activeMatchId) {
+      setWaitingRooms([]);
+      return;
+    }
+    return subscribeWaitingMatches(setWaitingRooms);
+  }, [authReady, authUser, inMenu, playMode, activeMatchId]);
+
+  // Subscribe to current match room & players
+  useEffect(() => {
+    if (!authReady || !authUser || !activeMatchId) {
+      setActiveMatch(null);
+      setMatchPlayers([]);
+      return;
+    }
+
+    return subscribeMatchRoom(
+      activeMatchId,
+      (room) => {
+        if (!room) {
+          setActiveMatch(null);
+          setActiveMatchId(null);
+          startedRaceMatchIdRef.current = null;
+          void clearUserActiveMatch(authUser.uid);
+          return;
+        }
+        setActiveMatch(room);
+        if (room.status === 'racing' && startedRaceMatchIdRef.current !== room.id) {
+          startedRaceMatchIdRef.current = room.id;
+          finishHandledRef.current = false;
+          raceStartTimestampRef.current = Date.now();
+          setRaceCompleted(false);
+          setMultiplayerOutcome(null);
+          setConfirmAbandon(false);
+          setGoFlash(false);
+          setCountdownSeconds(10);
+          setInMenu(false);
+        }
+      },
+      (players) => {
+        setMatchPlayers(players);
+      }
+    );
+  }, [authReady, authUser, activeMatchId]);
+
+  const handleEquipLoadout = useCallback(
+    (next: PlayerLoadout) => {
+      if (activeMatchId || !inMenu) return;
+      setEquippedLoadout(next);
+      setPreviewLoadout(next);
+      try {
+        localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      if (authUser) {
+        void saveUserLoadout(authUser.uid, next);
+      }
+    },
+    [activeMatchId, inMenu, authUser]
+  );
+
+  const handlePurchaseItem = useCallback(
+    async (
+      category: ShopCategory,
+      itemId: string,
+      priceCoins: number,
+      nextLoadout: PlayerLoadout
+    ) => {
+      if (!authUser || activeMatchId || !inMenu) return;
+      setBusy(true);
+      setUiError(null);
+      try {
+        await purchaseShopItem(authUser.uid, category, itemId, priceCoins, nextLoadout);
+        setEquippedLoadout(nextLoadout);
+        setPreviewLoadout(nextLoadout);
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo completar la compra.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser, activeMatchId, inMenu]
+  );
+
+  const handleBuyCoinPack = useCallback(
+    async (packageId: string): Promise<number | null> => {
+      if (!authUser) return null;
+      setBusy(true);
+      setUiError(null);
+      try {
+        return await purchasePrototypeCoinPack(authUser.uid, packageId);
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo acreditar el paquete.');
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser]
+  );
+
+  const handleSaveCustomName = useCallback(
+    async (rawName: string): Promise<boolean> => {
+      if (!authUser) return false;
+      setBusy(true);
+      setUiError(null);
+      try {
+        await claimOrReleaseCustomName(
+          authUser.uid,
+          rawName,
+          authUser.displayName || 'Ciclista'
+        );
+        return true;
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo actualizar el nombre.');
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser]
+  );
+
+  const handleSignIn = useCallback(async () => {
+    setBusy(true);
+    setUiError(null);
     try {
-      localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors
+      await signInWithGoogle();
+    } catch (err) {
+      setUiError(err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.');
+    } finally {
+      setBusy(false);
     }
   }, []);
 
-  const handleStartRace = useCallback(() => {
+  const handleSignOut = useCallback(async () => {
+    if (activeMatchId && activeMatch?.status === 'waiting' && authUser) {
+      await leaveWaitingRoom(activeMatchId, authUser.uid);
+    }
+    setActiveMatchId(null);
+    setActiveMatch(null);
+    setCoinShopOpen(false);
+    setModsModalOpen(false);
+    await signOutUser();
+  }, [activeMatchId, activeMatch?.status, authUser]);
+
+  const handleCreateRoom = useCallback(async () => {
+    if (!authUser || !profile) return;
+    setBusy(true);
+    setUiError(null);
+    try {
+      const id = await createAndJoinMatchRoom(
+        authUser.uid,
+        profile.displayName,
+        equippedLoadout,
+        city,
+        selectedPhase,
+        selectedTeam
+      );
+      setActiveMatchId(id);
+    } catch (err) {
+      setUiError(err instanceof Error ? err.message : 'No se pudo crear la sala.');
+    } finally {
+      setBusy(false);
+    }
+  }, [authUser, profile, equippedLoadout, city, selectedPhase, selectedTeam]);
+
+  const handleJoinRoom = useCallback(
+    async (room: MatchRoomDoc) => {
+      if (!authUser || !profile) return;
+      setBusy(true);
+      setUiError(null);
+      try {
+        await joinMatchRoom(
+          room.id,
+          authUser.uid,
+          profile.displayName,
+          equippedLoadout,
+          selectedTeam,
+          city
+        );
+        setActiveMatchId(room.id);
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo unir a la sala.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser, profile, city, equippedLoadout, selectedTeam]
+  );
+
+  const handleSwitchLobbyTeam = useCallback(
+    async (team: TeamId) => {
+      setSelectedTeam(team);
+      if (!authUser || !activeMatchId) return;
+      try {
+        await selectTeamInLobby(activeMatchId, authUser.uid, team);
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo cambiar de equipo.');
+      }
+    },
+    [authUser, activeMatchId]
+  );
+
+  const handlePayAndReady = useCallback(async () => {
+    if (!authUser || !activeMatchId) return;
+    setBusy(true);
+    setUiError(null);
+    try {
+      audioEngine.unlock();
+      await payEntryAndMarkReady(activeMatchId, authUser.uid);
+    } catch (err) {
+      setUiError(err instanceof Error ? err.message : 'No se pudo confirmar inscripción.');
+    } finally {
+      setBusy(false);
+    }
+  }, [authUser, activeMatchId, audioEngine]);
+
+  const handleLeaveWaitingRoom = useCallback(async () => {
+    if (!authUser || !activeMatchId) return;
+    setBusy(true);
+    setUiError(null);
+    try {
+      await leaveWaitingRoom(activeMatchId, authUser.uid);
+      setActiveMatchId(null);
+      setActiveMatch(null);
+      setMatchPlayers([]);
+    } catch (err) {
+      setUiError(err instanceof Error ? err.message : 'No se pudo salir de la sala.');
+    } finally {
+      setBusy(false);
+    }
+  }, [authUser, activeMatchId]);
+
+  const handleStartSoloPractice = useCallback(() => {
     audioEngine.unlock();
+    startedRaceMatchIdRef.current = null;
+    finishHandledRef.current = false;
+    raceStartTimestampRef.current = Date.now();
+    setRaceCompleted(false);
+    setFinishLapSeconds(0);
+    setFinishPlaySeconds(0);
+    setFinishDistanceMeters(0);
+    setMultiplayerOutcome(null);
+    setConfirmAbandon(false);
+    setGoFlash(false);
+    setSoloGridSlot(Math.floor(Math.random() * 3));
+    setCountdownSeconds(10);
+    setPreviewLoadout(equippedLoadout);
+    setModsModalOpen(false);
     setInMenu(false);
-  }, [audioEngine]);
+  }, [audioEngine, equippedLoadout]);
+
+  const handleAbandonMatch = useCallback(async () => {
+    virtualInputRef.current = {};
+    setConfirmAbandon(false);
+    setRaceCompleted(false);
+    setCountdownSeconds(0);
+    setGoFlash(false);
+    startedRaceMatchIdRef.current = null;
+    if (activeMatchId && authUser) {
+      try {
+        await abandonMultiplayerMatch(activeMatchId, authUser.uid);
+      } catch (err) {
+        console.error(err);
+      }
+      setActiveMatchId(null);
+      setActiveMatch(null);
+      setMatchPlayers([]);
+    }
+    setMultiplayerOutcome(null);
+    gearCommandRef.current.resetTrigger += 1;
+    setInMenu(true);
+  }, [activeMatchId, authUser]);
+
+  const handleLivePositionSync = useCallback(
+    (snapshot: {
+      x: number;
+      y: number;
+      z: number;
+      heading: number;
+      pitchAngle: number;
+      speed: number;
+      checkpointIndex: number;
+    }) => {
+      if (!activeMatchId || !authUser) return;
+      void syncPlayerTelemetry(activeMatchId, authUser.uid, snapshot);
+    },
+    [activeMatchId, authUser]
+  );
 
   const [telemetry, setTelemetry] = useState<BikeTelemetry>(() => {
     const first = PRESET_CITIES[0];
@@ -108,15 +550,86 @@ export default function App() {
       playerZ: first.spawn.z,
       heading: first.spawn.heading,
       activeRoadName: first.roads[first.roads.length - 1]?.name || 'Ruta Principal',
+      driftIntensity: 0,
+      crashed: false,
+      crashReason: null,
     };
   });
 
+  const telemetryRef = useRef(telemetry);
+  const handleTelemetryUpdate = useCallback((next: BikeTelemetry) => {
+    telemetryRef.current = next;
+    setTelemetry(next);
+  }, []);
+
+  const handleCircuitFinished = useCallback(
+    async (snapshot: {
+      x: number;
+      y: number;
+      z: number;
+      heading: number;
+      pitchAngle: number;
+      speed: number;
+      checkpointIndex: number;
+      elapsedSeconds: number;
+    }) => {
+      if (finishHandledRef.current) return;
+      finishHandledRef.current = true;
+      virtualInputRef.current = {};
+      setConfirmAbandon(false);
+
+      const sessionSec = Math.max(
+        snapshot.elapsedSeconds,
+        (Date.now() - raceStartTimestampRef.current) / 1000
+      );
+      setFinishLapSeconds(snapshot.elapsedSeconds);
+      setFinishPlaySeconds(sessionSec);
+      setFinishDistanceMeters(telemetryRef.current.distanceMeters);
+      setRaceCompleted(true);
+
+      if (authUser) {
+        void submitLeaderboardRecord(
+          authUser.uid,
+          profile?.displayName || authUser.displayName || 'Ciclista',
+          snapshot.elapsedSeconds,
+          Math.max(telemetryRef.current.distanceMeters, 100),
+          equippedLoadout.bikeModelId
+        );
+      }
+
+      if (activeMatchId && authUser && profile && activeMatch) {
+        try {
+          const place = await finishMultiplayerRace(
+            activeMatchId,
+            authUser.uid,
+            profile.displayName,
+            snapshot
+          );
+          const expectedPrize = getPrizeForPlacement(activeMatch.phaseSize, place);
+          let prize = 0;
+          if (place > 0) {
+            prize = await claimMultiplayerPrize(activeMatchId, authUser.uid);
+          }
+          setMultiplayerOutcome({
+            place,
+            prize: prize || expectedPrize,
+          });
+        } catch (err) {
+          console.error('Error al registrar llegada:', err);
+        }
+      }
+    },
+    [activeMatchId, authUser, profile, activeMatch, equippedLoadout.bikeModelId]
+  );
+
   useEffect(() => {
     const isCoarse = window.matchMedia?.('(pointer: coarse)').matches;
-    const isNarrow = window.innerWidth < 768;
-    if (isCoarse || isNarrow) {
+    const isTabletOrPhone = window.innerWidth < 1024;
+    if (isCoarse || isTabletOrPhone) {
       setShowTouchControls(true);
-      setDockOpen(false);
+      if (window.innerWidth < 768) {
+        setDockOpen(false);
+      }
     }
     return () => {
       audioEngine.dispose();
@@ -148,10 +661,6 @@ export default function App() {
     setDockOpen((prev) => !prev);
   }, []);
 
-  const handleRestartRoute = useCallback(() => {
-    gearCommandRef.current.resetTrigger += 1;
-  }, []);
-
   const handleRecoverToRoad = useCallback(() => {
     gearCommandRef.current.recoverTrigger += 1;
   }, []);
@@ -161,9 +670,65 @@ export default function App() {
     virtualInputRef.current[key] = pressed;
   };
 
+  const remotePlayers = useMemo(() => {
+    if (!authUser || !activeMatchId) return [];
+    return matchPlayers.filter((p) => p.uid !== authUser.uid && !p.abandoned);
+  }, [authUser, activeMatchId, matchPlayers]);
+
+  const localMatchPlayer = useMemo(() => {
+    if (!authUser || !activeMatchId) return null;
+    return matchPlayers.find((p) => p.uid === authUser.uid) ?? null;
+  }, [authUser, activeMatchId, matchPlayers]);
+
+  const randomizedSlotMap = useMemo(() => {
+    if (!activeMatchId || matchPlayers.length === 0) return new Map<string, number>();
+    return computeRandomizedSlotMap(activeMatchId, matchPlayers);
+  }, [activeMatchId, matchPlayers]);
+
+  const localGridSlot = useMemo(() => {
+    if (activeMatchId && authUser) {
+      return randomizedSlotMap.get(authUser.uid) ?? localMatchPlayer?.slotIndex ?? 0;
+    }
+    return soloGridSlot;
+  }, [activeMatchId, authUser, randomizedSlotMap, localMatchPlayer?.slotIndex, soloGridSlot]);
+
+  const randomizedGridLineup = useMemo(() => {
+    if (!activeMatchId || matchPlayers.length === 0) return [];
+    return matchPlayers
+      .filter((p) => !p.abandoned)
+      .map((p) => ({
+        uid: p.uid,
+        name: p.displayName,
+        team: p.team,
+        gridPos: (randomizedSlotMap.get(p.uid) ?? p.slotIndex) + 1,
+      }))
+      .sort((a, b) => a.gridPos - b.gridPos);
+  }, [activeMatchId, matchPlayers, randomizedSlotMap]);
+
+  // Compute live multiplayer race standing (1..N)
+  const liveStanding = useMemo(() => {
+    if (!activeMatchId || !authUser || matchPlayers.length === 0) return null;
+    const active = matchPlayers.filter((p) => !p.abandoned);
+    const sorted = [...active].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishOrder - b.finishOrder;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      const aCp = a.uid === authUser.uid ? telemetry.currentCheckpointIndex : a.checkpointIndex;
+      const bCp = b.uid === authUser.uid ? telemetry.currentCheckpointIndex : b.checkpointIndex;
+      return bCp - aCp;
+    });
+    const idx = sorted.findIndex((p) => p.uid === authUser.uid);
+    return {
+      rank: idx >= 0 ? idx + 1 : 1,
+      total: active.length,
+    };
+  }, [activeMatchId, authUser, matchPlayers, telemetry.currentCheckpointIndex]);
+
   const nextCheckpoint = city.checkpoints[telemetry.currentCheckpointIndex];
   const distToNext = nextCheckpoint
-    ? Math.round(Math.hypot(nextCheckpoint.x - telemetry.playerX, nextCheckpoint.z - telemetry.playerZ))
+    ? Math.round(
+        Math.hypot(nextCheckpoint.x - telemetry.playerX, nextCheckpoint.z - telemetry.playerZ)
+      )
     : 0;
 
   const circuitElevationSvg = useMemo(() => {
@@ -203,6 +768,11 @@ export default function App() {
   const timeLabel =
     timeOfDay === 'morning' ? 'Día' : timeOfDay === 'sunset' ? 'Atardecer' : 'Nocturno';
 
+  const canvasLoadout = inMenu ? previewLoadout : equippedLoadout;
+  const isMultiplayerRace = Boolean(!inMenu && activeMatchId && activeMatch);
+  const showFinishScreen =
+    !inMenu && (raceCompleted || telemetry.circuitFinished || (isMultiplayerRace && activeMatch?.status === 'finished'));
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100">
       {/* Full-viewport 3D WebGL World */}
@@ -211,287 +781,530 @@ export default function App() {
         cameraMode={cameraMode}
         timeOfDay={timeOfDay}
         gameMode={gameMode}
-        loadout={loadout}
+        loadout={canvasLoadout}
         isMenuActive={inMenu}
         showRiderInMenu={showRiderInMenu}
         audioEngine={audioEngine}
         virtualInputRef={virtualInputRef}
         gearCommandRef={gearCommandRef}
-        onTelemetry={setTelemetry}
+        remotePlayers={remotePlayers}
+        localSlotIndex={localGridSlot}
+        matchId={isMultiplayerRace ? activeMatchId : null}
+        countdownActive={countdownSeconds > 0}
+        onTelemetry={handleTelemetryUpdate}
+        onLivePositionSync={handleLivePositionSync}
+        onCircuitFinished={handleCircuitFinished}
         onCameraCycle={cycleCamera}
         onToggleDock={toggleDock}
       />
 
-      {/* LA FUGA Start & Customization Menu */}
+      {/* LA FUGA Start & Multiplayer Lobby Menu */}
       {inMenu && (
         <MainMenuOverlay
           city={city}
-          loadout={loadout}
+          equippedLoadout={equippedLoadout}
           showRider={showRiderInMenu}
+          isAuthenticated={Boolean(authUser)}
+          userDisplayName={profile?.displayName ?? authUser?.displayName ?? null}
+          profile={profile}
+          playMode={playMode}
+          selectedPhase={selectedPhase}
+          selectedTeam={selectedTeam}
+          waitingRooms={waitingRooms}
+          activeMatch={activeMatch}
+          matchPlayers={matchPlayers}
+          leaderboardEntries={leaderboardEntries}
+          currentUid={authUser?.uid ?? null}
+          busy={busy}
+          errorMsg={uiError}
           onToggleShowRider={() => setShowRiderInMenu((v) => !v)}
-          onChangeLoadout={handleChangeLoadout}
-          onStartRace={handleStartRace}
-          onOpenCitySelector={() => setCityModalOpen(true)}
+          onSelectPlayMode={setPlayMode}
+          onStartSoloPractice={handleStartSoloPractice}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onSelectPhase={setSelectedPhase}
+          onSelectTeam={setSelectedTeam}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onSwitchLobbyTeam={handleSwitchLobbyTeam}
+          onPayAndReady={handlePayAndReady}
+          onLeaveRoom={handleLeaveWaitingRoom}
+          onOpenCoinShop={() => {
+            setUiError(null);
+            setCoinShopOpen(true);
+          }}
+          onOpenMods={() => {
+            if (activeMatch) return;
+            setUiError(null);
+            setPreviewLoadout(equippedLoadout);
+            setModsModalOpen(true);
+          }}
         />
       )}
 
-      {/* Responsive Top HUD: Stacked cleanly on mobile (no overlap), left/right split on sm+ */}
-      {!inMenu && (
-      <div className="pointer-events-none fixed top-2.5 inset-x-2.5 sm:top-4 sm:inset-x-4 z-20 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
-        {/* Top Action Controls (+ Desktop Minimap) — Row 1 on mobile, Right side on desktop */}
-        <div className="order-1 sm:order-2 flex flex-col items-stretch sm:items-end gap-3 shrink-0">
-          <div className="pointer-events-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              onClick={() => setInMenu(true)}
-              className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              title="Volver al Menú de LA FUGA"
-            >
-              <Home className="w-3.5 h-3.5 text-amber-400" />
-              Menú
-            </button>
+      {/* Separate Modifications Modal (Personaje, Bicicleta y Piezas) */}
+      <ModificationsModal
+        open={inMenu && !activeMatch && modsModalOpen}
+        equippedLoadout={equippedLoadout}
+        previewLoadout={previewLoadout}
+        isAuthenticated={Boolean(authUser)}
+        profile={profile}
+        busy={busy}
+        errorMsg={uiError}
+        onClose={() => setModsModalOpen(false)}
+        onSignIn={handleSignIn}
+        onOpenCoinShop={() => {
+          setUiError(null);
+          setCoinShopOpen(true);
+        }}
+        onPreviewLoadout={setPreviewLoadout}
+        onEquipLoadout={handleEquipLoadout}
+        onPurchaseItem={handlePurchaseItem}
+        onSaveCustomName={handleSaveCustomName}
+      />
 
-            <button
-              type="button"
-              onClick={() => setCityModalOpen(true)}
-              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs rounded-lg shadow-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Ciudad</span>
-              <span className="hidden sm:inline">Cambiar Ciudad</span>
-            </button>
+      {/* Separate Coin Store Modal (Prototype USD Packages) */}
+      <CoinShopModal
+        open={inMenu && coinShopOpen}
+        coins={profile?.coins ?? 0}
+        isAuthenticated={Boolean(authUser)}
+        busy={busy}
+        errorMsg={uiError}
+        onClose={() => setCoinShopOpen(false)}
+        onSignIn={handleSignIn}
+        onBuyPack={handleBuyCoinPack}
+      />
 
-            <button
-              type="button"
-              onClick={cycleCamera}
-              className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              title="Cambiar cámara (C)"
-            >
-              <Camera className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden sm:inline">{cameraLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={cycleTimeOfDay}
-              className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              title="Cambiar iluminación"
-            >
-              {timeOfDay === 'morning' ? (
-                <Sun className="w-3.5 h-3.5 text-amber-300" />
-              ) : timeOfDay === 'sunset' ? (
-                <Sunset className="w-3.5 h-3.5 text-orange-400" />
+      {/* Responsive Top HUD during active race (hidden once finish menu takes over) */}
+      {!inMenu && !showFinishScreen && (
+        <div className="pointer-events-none fixed top-2.5 inset-x-2.5 sm:top-4 sm:inset-x-4 z-20 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
+          {/* Top Action Controls (+ Desktop Minimap) */}
+          <div className="order-1 sm:order-2 flex flex-col items-stretch sm:items-end gap-3 shrink-0">
+            <div className="pointer-events-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 flex-wrap">
+              {!confirmAbandon ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmAbandon(true)}
+                  className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-rose-950/90 hover:bg-rose-900 text-rose-200 border border-rose-500/40 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-rose-400" />
+                  Abandonar partida
+                </button>
               ) : (
-                <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                <div className="flex items-center gap-1.5 bg-slate-950/95 border border-rose-500/50 rounded-lg px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={handleAbandonMatch}
+                    className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold rounded"
+                  >
+                    Sí, abandonar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAbandon(false)}
+                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium rounded"
+                  >
+                    Seguir
+                  </button>
+                </div>
               )}
-              <span className="hidden md:inline">{timeLabel}</span>
-            </button>
 
-            <button
-              type="button"
-              onClick={toggleMute}
-              className="p-1.5 sm:p-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 rounded-lg transition-colors shrink-0"
-              aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
-              title={muted ? 'Activar audio' : 'Silenciar audio'}
-            >
-              {muted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
-            </button>
+              <button
+                type="button"
+                onClick={cycleCamera}
+                className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="Cambiar cámara (C)"
+              >
+                <Camera className="w-3.5 h-3.5 text-sky-400" />
+                <span className="hidden sm:inline">{cameraLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleTimeOfDay}
+                className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="Cambiar iluminación"
+              >
+                {timeOfDay === 'morning' ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-300" />
+                ) : timeOfDay === 'sunset' ? (
+                  <Sunset className="w-3.5 h-3.5 text-orange-400" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                )}
+                <span className="hidden md:inline">{timeLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="p-1.5 sm:p-2 bg-slate-950/90 hover:bg-slate-900 text-slate-100 border border-white/15 rounded-lg transition-colors shrink-0"
+                aria-label={muted ? 'Activar audio' : 'Silenciar audio'}
+                title={muted ? 'Activar audio' : 'Silenciar audio'}
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-emerald-400" />
+                )}
+              </button>
+            </div>
+
+            {/* Real-time OSM Radar Minimap (desktop / tablet) */}
+            <div className="pointer-events-auto hidden sm:block">
+              <Minimap
+                city={city}
+                playerX={telemetry.playerX}
+                playerZ={telemetry.playerZ}
+                heading={telemetry.heading}
+                currentCheckpointIndex={telemetry.currentCheckpointIndex}
+                circuitFinished={telemetry.circuitFinished}
+                gameMode={gameMode}
+                remotePlayers={remotePlayers}
+              />
+            </div>
           </div>
 
-          {/* Real-time OSM Radar Minimap (desktop / tablet) */}
-          <div className="pointer-events-auto hidden sm:block">
-            <Minimap
-              city={city}
-              playerX={telemetry.playerX}
-              playerZ={telemetry.playerZ}
-              heading={telemetry.heading}
-              currentCheckpointIndex={telemetry.currentCheckpointIndex}
-              circuitFinished={telemetry.circuitFinished}
-              gameMode={gameMode}
-            />
+          {/* Telemetry, Live Standing & Circuit Progress */}
+          <div className="order-2 sm:order-1 flex flex-col gap-1.5 sm:gap-2.5 w-full sm:w-auto sm:max-w-md min-w-0">
+            <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-2 sm:px-4 sm:py-3 shadow-xl">
+              <div className="flex items-baseline justify-between gap-3">
+                <div className="min-w-0">
+                  <h1 className="text-xs sm:text-sm font-semibold font-display text-white tracking-tight truncate">
+                    {city.name}
+                  </h1>
+                  <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">
+                    <span className="truncate">{telemetry.activeRoadName}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums shrink-0">{telemetry.altitudeMeters} m</span>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="text-2xl sm:text-3xl font-bold font-display tabular-nums leading-none text-white">
+                    {telemetry.speedKmh}
+                    <span className="text-[11px] sm:text-xs font-medium text-slate-400 ml-1">
+                      km/h
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-1.5 pt-1.5 sm:mt-2.5 sm:pt-2.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] sm:text-xs tabular-nums">
+                <div className="flex items-center gap-2 sm:gap-3 text-slate-300">
+                  <span>
+                    Pend.{' '}
+                    <strong
+                      className={
+                        telemetry.slopePercent >= 5
+                          ? 'text-amber-400'
+                          : telemetry.slopePercent <= -4
+                          ? 'text-emerald-400'
+                          : 'text-white'
+                      }
+                    >
+                      {telemetry.slopePercent > 0
+                        ? `+${telemetry.slopePercent}%`
+                        : `${telemetry.slopePercent}%`}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    /
+                  </span>
+                  <span>
+                    Marcha <strong className="text-amber-400 font-mono">{telemetry.gear}</strong>
+                  </span>
+                </div>
+                <div className="text-slate-300 font-mono shrink-0">
+                  {telemetry.distanceMeters} m
+                </div>
+              </div>
+            </div>
+
+            {/* Multiplayer Position & Team Strip */}
+            {isMultiplayerRace && liveStanding && localMatchPlayer && (
+              <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 shadow-lg flex items-center justify-between gap-3 text-[11px] sm:text-xs tabular-nums">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="font-bold text-white">
+                    Posición #{liveStanding.rank} / {liveStanding.total}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: TEAM_CONFIG[localMatchPlayer.team].colorHex }}
+                  />
+                  <span className="text-slate-300 font-medium">
+                    {TEAM_CONFIG[localMatchPlayer.team].name}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Circuit Progress Strip */}
+            {gameMode === 'circuit' && (
+              <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2.5 shadow-lg flex flex-col gap-2 text-[11px] sm:text-xs tabular-nums">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                    <Flag className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-slate-200 truncate">
+                      {telemetry.circuitFinished
+                        ? 'Circuito completado'
+                        : `Control ${telemetry.currentCheckpointIndex + 1}/${
+                            telemetry.totalCheckpoints
+                          } · ${distToNext} m`}
+                    </span>
+                  </div>
+                  <span className="font-mono font-semibold text-white shrink-0">
+                    {formatClock(telemetry.elapsedSeconds)}
+                  </span>
+                </div>
+                {circuitElevationSvg && (
+                  <div className="hidden sm:flex items-center gap-2 pt-1 border-t border-white/10">
+                    <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                      {circuitElevationSvg.minAbs}–{circuitElevationSvg.maxAbs}m
+                    </span>
+                    <svg
+                      viewBox={`0 0 ${circuitElevationSvg.w} ${circuitElevationSvg.h}`}
+                      className="w-full h-6 overflow-visible"
+                      aria-hidden="true"
+                    >
+                      <path d={circuitElevationSvg.areaD} fill="rgba(14, 165, 233, 0.25)" />
+                      <path
+                        d={circuitElevationSvg.lineD}
+                        fill="none"
+                        stroke="#38bdf8"
+                        strokeWidth="1.6"
+                      />
+                      {(() => {
+                        const ratio =
+                          telemetry.currentCheckpointIndex /
+                          Math.max(1, telemetry.totalCheckpoints - 1);
+                        const idx = Math.min(
+                          circuitElevationSvg.coords.length - 1,
+                          Math.round(ratio * (circuitElevationSvg.coords.length - 1))
+                        );
+                        const pt = circuitElevationSvg.coords[idx];
+                        return <circle cx={pt.x} cy={pt.y} r="3" fill="#f59e0b" />;
+                      })()}
+                    </svg>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
+      )}
 
-        {/* Telemetry & Circuit Progress — Row 2 on mobile, Left side on desktop */}
-        <div className="order-2 sm:order-1 flex flex-col gap-1.5 sm:gap-2.5 w-full sm:w-auto sm:max-w-md min-w-0">
-          <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-2 sm:px-4 sm:py-3 shadow-xl">
-            <div className="flex items-baseline justify-between gap-3">
-              <div className="min-w-0">
-                <h1 className="text-xs sm:text-sm font-semibold font-display text-white tracking-tight truncate">
-                  {city.name}
-                </h1>
-                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">
-                  <span className="truncate">{telemetry.activeRoadName}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums shrink-0">{telemetry.altitudeMeters} m</span>
+      {/* Unified Race Finished Menu Modal (stops gameplay & displays Position, Play Time, Lap Time, Back to Menu) */}
+      {showFinishScreen && (
+        <div className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-950/95 border border-amber-400/50 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                  {isMultiplayerRace
+                    ? `Multijugador · Fase ${activeMatch?.phaseSize ?? 3}`
+                    : 'Solo Práctica · Circuito Completado'}
                 </div>
-              </div>
-
-              <div className="text-right shrink-0">
-                <div className="text-2xl sm:text-3xl font-bold font-display tabular-nums leading-none text-white">
-                  {telemetry.speedKmh}
-                  <span className="text-[11px] sm:text-xs font-medium text-slate-400 ml-1">km/h</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-1.5 pt-1.5 sm:mt-2.5 sm:pt-2.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] sm:text-xs tabular-nums">
-              <div className="flex items-center gap-2 sm:gap-3 text-slate-300">
-                <span>
-                  Pend.{' '}
-                  <strong
-                    className={
-                      telemetry.slopePercent >= 5
-                        ? 'text-amber-400'
-                        : telemetry.slopePercent <= -4
-                        ? 'text-emerald-400'
-                        : 'text-white'
-                    }
-                  >
-                    {telemetry.slopePercent > 0 ? `+${telemetry.slopePercent}%` : `${telemetry.slopePercent}%`}
-                  </strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-600">
-                  /
-                </span>
-                <span>
-                  Marcha <strong className="text-amber-400 font-mono">{telemetry.gear}</strong>
-                </span>
-              </div>
-              <div className="text-slate-300 font-mono shrink-0">
-                {telemetry.distanceMeters} m
-              </div>
-            </div>
-          </div>
-
-          {/* Circuit Progress Strip */}
-          {gameMode === 'circuit' && (
-            <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2.5 shadow-lg flex flex-col gap-2 text-[11px] sm:text-xs tabular-nums">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                  <Flag className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span className="text-slate-200 truncate">
-                    {telemetry.circuitFinished
-                      ? 'Circuito completado'
-                      : `Control ${telemetry.currentCheckpointIndex + 1}/${telemetry.totalCheckpoints} · ${distToNext} m`}
+                <h2 className="text-2xl font-extrabold font-display text-white mt-0.5 flex items-center gap-2">
+                  <Trophy className="w-6 h-6 text-amber-400 shrink-0" />
+                  <span>
+                    {isMultiplayerRace
+                      ? multiplayerOutcome
+                        ? `${multiplayerOutcome.place}º Lugar`
+                        : liveStanding
+                        ? `${liveStanding.rank}º Lugar`
+                        : 'Meta Alcanzada'
+                      : '1º Lugar · Meta'}
                   </span>
-                </div>
-                <span className="font-mono font-semibold text-white shrink-0">
-                  {formatClock(telemetry.elapsedSeconds)}
-                </span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">{city.name}</p>
               </div>
-              {circuitElevationSvg && (
-                <div className="hidden sm:flex items-center gap-2 pt-1 border-t border-white/10">
-                  <span className="text-[10px] text-slate-400 shrink-0 font-mono">
-                    {circuitElevationSvg.minAbs}–{circuitElevationSvg.maxAbs}m
-                  </span>
-                  <svg
-                    viewBox={`0 0 ${circuitElevationSvg.w} ${circuitElevationSvg.h}`}
-                    className="w-full h-6 overflow-visible"
-                    aria-hidden="true"
-                  >
-                    <path d={circuitElevationSvg.areaD} fill="rgba(14, 165, 233, 0.25)" />
-                    <path
-                      d={circuitElevationSvg.lineD}
-                      fill="none"
-                      stroke="#38bdf8"
-                      strokeWidth="1.6"
-                    />
-                    {(() => {
-                      const ratio =
-                        telemetry.currentCheckpointIndex /
-                        Math.max(1, telemetry.totalCheckpoints - 1);
-                      const idx = Math.min(
-                        circuitElevationSvg.coords.length - 1,
-                        Math.round(ratio * (circuitElevationSvg.coords.length - 1))
-                      );
-                      const pt = circuitElevationSvg.coords[idx];
-                      return <circle cx={pt.x} cy={pt.y} r="3" fill="#f59e0b" />;
-                    })()}
-                  </svg>
+
+              {isMultiplayerRace && multiplayerOutcome && multiplayerOutcome.prize > 0 && (
+                <div className="px-3 py-1.5 bg-amber-500/20 border border-amber-400/50 rounded-xl text-xs font-bold text-amber-300 flex items-center gap-1.5 tabular-nums shrink-0">
+                  <Coins className="w-4 h-4 text-amber-400" />
+                  +{multiplayerOutcome.prize.toLocaleString()}
                 </div>
               )}
+            </div>
+
+            {/* Summary Stats Grid */}
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Posición
+                </div>
+                <div className="text-lg font-extrabold font-display text-amber-300 mt-0.5 tabular-nums">
+                  {isMultiplayerRace
+                    ? `#${multiplayerOutcome?.place ?? liveStanding?.rank ?? 1} / ${
+                        liveStanding?.total ?? activeMatch?.phaseSize ?? 3
+                      }`
+                    : '1º (Práctica)'}
+                </div>
+              </div>
+
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Tiempo de Recorrido
+                </div>
+                <div className="text-lg font-extrabold font-mono text-emerald-300 mt-0.5 tabular-nums">
+                  {formatClock(finishLapSeconds > 0 ? finishLapSeconds : telemetry.elapsedSeconds)}
+                </div>
+              </div>
+
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Tiempo de Juego
+                </div>
+                <div className="text-lg font-extrabold font-mono text-sky-300 mt-0.5 tabular-nums">
+                  {formatClock(finishPlaySeconds > 0 ? finishPlaySeconds : telemetry.elapsedSeconds)}
+                </div>
+              </div>
+
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Distancia Total
+                </div>
+                <div className="text-lg font-extrabold font-mono text-white mt-0.5 tabular-nums">
+                  {(
+                    (finishDistanceMeters > 0 ? finishDistanceMeters : telemetry.distanceMeters) /
+                    1000
+                  ).toFixed(2)}{' '}
+                  km
+                </div>
+              </div>
+            </div>
+
+            {/* Multiplayer Top-3 Podium Breakdown */}
+            {isMultiplayerRace && activeMatch && (
+              <div className="space-y-1.5 text-xs bg-slate-900/70 border border-white/10 rounded-xl p-3">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Podio Oficial
+                </div>
+                {activeMatch.winner1Name && (
+                  <div className="flex justify-between text-amber-300 font-semibold">
+                    <span>1º {activeMatch.winner1Name}</span>
+                    <span>10,000 monedas</span>
+                  </div>
+                )}
+                {activeMatch.phaseSize > 3 && activeMatch.winner2Name && (
+                  <div className="flex justify-between text-slate-200">
+                    <span>2º {activeMatch.winner2Name}</span>
+                    <span>7,000 monedas</span>
+                  </div>
+                )}
+                {activeMatch.phaseSize > 3 && activeMatch.winner3Name && (
+                  <div className="flex justify-between text-slate-300">
+                    <span>3º {activeMatch.winner3Name}</span>
+                    <span>4,000 monedas</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Action: Always return to main menu so players must form a group and pay again to ride */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={handleAbandonMatch}
+                className="w-full py-3 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm rounded-xl transition-colors shadow-lg"
+              >
+                Volver al Menú Principal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Drift & Crash Warning Pill during active race */}
+      {!inMenu && !showFinishScreen && countdownSeconds <= 0 && (telemetry.crashed || telemetry.driftIntensity > 0.36) && (
+        <div className="fixed inset-x-0 top-24 sm:top-20 z-30 flex justify-center px-3 pointer-events-none">
+          {telemetry.crashed ? (
+            <div className="px-4 py-2 rounded-xl bg-rose-950/95 border border-rose-400/70 text-rose-100 text-xs sm:text-sm font-extrabold shadow-2xl tracking-wide animate-pulse">
+              {telemetry.crashReason || '¡CAÍDA! Controla la velocidad en la curva'} · Recuperando...
+            </div>
+          ) : telemetry.driftIntensity > 0.72 ? (
+            <div className="px-3.5 py-1.5 rounded-xl bg-rose-950/90 border border-rose-400/60 text-rose-200 text-xs font-bold shadow-xl">
+              ¡DERRAPE CRÍTICO! Usa Freno para no chocar
+            </div>
+          ) : (
+            <div className="px-3.5 py-1.5 rounded-xl bg-amber-950/90 border border-amber-400/50 text-amber-200 text-xs font-bold shadow-xl">
+              Derrapando en tierra
             </div>
           )}
         </div>
-      </div>
       )}
 
-      {/* Circuit Complete Banner */}
-      {!inMenu && telemetry.circuitFinished && (
-        <div className="fixed inset-x-0 top-40 sm:top-24 z-30 flex justify-center px-4 pointer-events-none">
-          <div className="pointer-events-auto bg-slate-950/95 border border-emerald-400/50 rounded-xl px-5 py-4 shadow-2xl flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
-            <div>
-              <h2 className="text-base font-semibold font-display text-emerald-300">
-                Meta Alcanzada en {city.name}
-              </h2>
-              <p className="text-xs text-slate-300 mt-0.5 tabular-nums">
-                Tiempo: <strong className="text-white font-mono">{formatClock(telemetry.elapsedSeconds)}</strong>
-                {telemetry.bestTimeSeconds !== null && (
-                  <>
-                    {' '}
-                    · Récord:{' '}
-                    <strong className="text-amber-400 font-mono">
-                      {formatClock(telemetry.bestTimeSeconds)}
-                    </strong>
-                  </>
+      {/* Pre-Race 10-Second Starting Grid & Countdown Banner */}
+      {!inMenu && !showFinishScreen && (countdownSeconds > 0 || goFlash) && (
+        <div className="fixed inset-x-0 top-36 sm:top-20 z-30 flex justify-center px-3 pointer-events-none">
+          <div className="bg-slate-950/92 border border-amber-400/50 rounded-2xl px-5 py-3.5 shadow-2xl text-center max-w-md w-full space-y-2">
+            {countdownSeconds > 0 ? (
+              <>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                  Línea de Salida · Parrilla Aleatoria
+                </div>
+                <div className="text-4xl sm:text-5xl font-extrabold font-display text-white tabular-nums leading-none">
+                  {countdownSeconds}s
+                </div>
+                <div className="text-xs text-slate-200">
+                  Sales en posición{' '}
+                  <strong className="text-emerald-300 font-bold">#{localGridSlot + 1}</strong> ·
+                  Prepárate para pedalear
+                </div>
+                {randomizedGridLineup.length > 0 && (
+                  <div className="pt-2 border-t border-white/10 flex flex-wrap justify-center gap-1.5">
+                    {randomizedGridLineup.map((slot) => (
+                      <span
+                        key={slot.uid}
+                        className={`px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 ${
+                          slot.uid === authUser?.uid
+                            ? 'bg-emerald-500/25 border border-emerald-400/60 text-white'
+                            : 'bg-slate-900 border border-white/10 text-slate-300'
+                        }`}
+                      >
+                        <strong className="text-amber-300">#{slot.gridPos}</strong>
+                        <span className="max-w-[82px] truncate">{slot.name}</span>
+                      </span>
+                    ))}
+                  </div>
                 )}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setInMenu(true)}
-                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                Menú Principal
-              </button>
-              <button
-                type="button"
-                onClick={handleRestartRoute}
-                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                Volver a Rodar
-              </button>
-            </div>
+              </>
+            ) : (
+              <div className="text-2xl sm:text-3xl font-extrabold font-display text-emerald-400 tracking-wide">
+                ¡SALIDA! ¡A RODAR!
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Touch Controls for Mobile / Tablet */}
-      {!inMenu && showTouchControls && (
+      {/* Touch Controls: Lateral Left/Right Steering + Centered Brake & Pedal */}
+      {!inMenu && !showFinishScreen && showTouchControls && (
         <div
-          className={`fixed inset-x-3 sm:inset-x-4 z-20 flex items-end justify-between pointer-events-none transition-all duration-200 ${
-            dockOpen ? 'bottom-[82px] sm:bottom-24' : 'bottom-12 sm:bottom-14'
+          className={`fixed inset-x-2.5 sm:inset-x-5 z-20 flex items-end justify-between pointer-events-none transition-all duration-200 ${
+            dockOpen ? 'bottom-[88px] sm:bottom-24' : 'bottom-12 sm:bottom-14'
           }`}
         >
-          <div className="pointer-events-auto flex gap-2">
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => setVirtualKey('left', true)}
-              onPointerUp={() => setVirtualKey('left', false)}
-              onPointerCancel={() => setVirtualKey('left', false)}
-              onPointerLeave={() => setVirtualKey('left', false)}
-              className="touch-none select-none w-16 h-14 rounded-xl bg-slate-950/85 border border-white/25 text-white font-bold text-xl active:bg-amber-500 active:text-slate-950 shadow-lg"
-              aria-label="Girar izquierda"
-            >
-              ←
-            </button>
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => setVirtualKey('right', true)}
-              onPointerUp={() => setVirtualKey('right', false)}
-              onPointerCancel={() => setVirtualKey('right', false)}
-              onPointerLeave={() => setVirtualKey('right', false)}
-              className="touch-none select-none w-16 h-14 rounded-xl bg-slate-950/85 border border-white/25 text-white font-bold text-xl active:bg-amber-500 active:text-slate-950 shadow-lg"
-              aria-label="Girar derecha"
-            >
-              →
-            </button>
-          </div>
-          <div className="pointer-events-auto flex gap-2">
+          {/* Far Left Steering */}
+          <button
+            type="button"
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={() => setVirtualKey('left', true)}
+            onPointerUp={() => setVirtualKey('left', false)}
+            onPointerCancel={() => setVirtualKey('left', false)}
+            onPointerLeave={() => setVirtualKey('left', false)}
+            className="pointer-events-auto touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
+            aria-label="Girar izquierda"
+          >
+            ←
+          </button>
+
+          {/* Center Brake & Pedal */}
+          <div className="pointer-events-auto flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onContextMenu={(e) => e.preventDefault()}
@@ -499,7 +1312,7 @@ export default function App() {
               onPointerUp={() => setVirtualKey('brake', false)}
               onPointerCancel={() => setVirtualKey('brake', false)}
               onPointerLeave={() => setVirtualKey('brake', false)}
-              className="touch-none select-none px-4 h-14 rounded-xl bg-slate-950/85 border border-white/25 text-rose-300 font-semibold text-xs active:bg-rose-500 active:text-white shadow-lg"
+              className="touch-none select-none px-4 sm:px-5 h-14 sm:h-15 rounded-2xl bg-slate-950/88 border border-white/25 text-rose-300 font-bold text-xs sm:text-sm active:bg-rose-500 active:text-white shadow-xl"
             >
               Freno
             </button>
@@ -510,138 +1323,150 @@ export default function App() {
               onPointerUp={() => setVirtualKey('forward', false)}
               onPointerCancel={() => setVirtualKey('forward', false)}
               onPointerLeave={() => setVirtualKey('forward', false)}
-              className="touch-none select-none px-5 h-14 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs active:bg-amber-400 shadow-lg"
+              className="touch-none select-none px-5 sm:px-7 h-14 sm:h-15 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-xs sm:text-sm active:bg-amber-400 shadow-xl"
             >
               Pedalear
             </button>
           </div>
+
+          {/* Far Right Steering */}
+          <button
+            type="button"
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={() => setVirtualKey('right', true)}
+            onPointerUp={() => setVirtualKey('right', false)}
+            onPointerCancel={() => setVirtualKey('right', false)}
+            onPointerLeave={() => setVirtualKey('right', false)}
+            className="pointer-events-auto touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
+            aria-label="Girar derecha"
+          >
+            →
+          </button>
         </div>
       )}
 
       {/* Collapsible Bottom Control Dock */}
-      {!inMenu && (
-      <div
-        className="fixed bottom-2 sm:bottom-4 left-1/2 z-20 transition-transform duration-200"
-        style={{
-          transform: dockOpen ? 'translate(-50%, 0)' : 'translate(-50%, calc(100% - 30px))',
-          maxWidth: 'min(900px, 95vw)',
-          width: 'max-content',
-        }}
-      >
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={toggleDock}
-            className="px-3 py-1 bg-slate-950/90 border border-b-0 border-white/15 rounded-t-lg text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap"
-          >
-            {dockOpen ? (
-              <>
-                <ChevronDown className="w-3.5 h-3.5" /> Ocultar barra <span className="hidden sm:inline">(H)</span>
-              </>
-            ) : (
-              <>
-                <ChevronUp className="w-3.5 h-3.5" /> Marchas y Opciones <span className="hidden sm:inline">(H)</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        <div className="bg-slate-950/92 border border-white/15 rounded-xl px-2.5 py-1.5 sm:px-4 sm:py-2.5 shadow-2xl flex items-center justify-start sm:justify-center gap-2.5 sm:gap-4 overflow-x-auto max-w-[95vw]">
-          {/* Gear Shifter */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <span className="text-[11px] sm:text-xs text-slate-400 mr-0.5 hidden sm:inline">Marcha</span>
+      {!inMenu && !showFinishScreen && (
+        <div
+          className="fixed bottom-2 sm:bottom-4 left-1/2 z-20 transition-transform duration-200"
+          style={{
+            transform: dockOpen ? 'translate(-50%, 0)' : 'translate(-50%, calc(100% - 30px))',
+            maxWidth: 'min(900px, 95vw)',
+            width: 'max-content',
+          }}
+        >
+          <div className="flex justify-center">
             <button
               type="button"
-              onClick={() => {
-                gearCommandRef.current.delta -= 1;
-              }}
-              className="p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-              aria-label="Bajar marcha"
-              title="Bajar marcha (Q)"
+              onClick={toggleDock}
+              className="px-3 py-1 bg-slate-950/90 border border-b-0 border-white/15 rounded-t-lg text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap"
             >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <span className="w-5 sm:w-6 text-center font-mono font-bold text-xs sm:text-sm text-amber-400 tabular-nums">
-              {telemetry.gear}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                gearCommandRef.current.delta += 1;
-              }}
-              className="p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-              aria-label="Subir marcha"
-              title="Subir marcha (E)"
-            >
-              <Plus className="w-3.5 h-3.5" />
+              {dockOpen ? (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" /> Ocultar barra{' '}
+                  <span className="hidden sm:inline">(H)</span>
+                </>
+              ) : (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" /> Marchas y Opciones{' '}
+                  <span className="hidden sm:inline">(H)</span>
+                </>
+              )}
             </button>
           </div>
 
-          <div className="h-5 w-px bg-white/10 shrink-0" />
+          <div className="bg-slate-950/92 border border-white/15 rounded-xl px-2.5 py-1.5 sm:px-4 sm:py-2.5 shadow-2xl flex items-center justify-start sm:justify-center gap-2.5 sm:gap-4 overflow-x-auto max-w-[95vw]">
+            {/* Gear Shifter */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <span className="text-[11px] sm:text-xs text-slate-400 mr-0.5 hidden sm:inline">
+                Marcha
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  gearCommandRef.current.delta -= 1;
+                }}
+                className="p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                aria-label="Bajar marcha"
+                title="Bajar marcha (Q)"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="w-5 sm:w-6 text-center font-mono font-bold text-xs sm:text-sm text-amber-400 tabular-nums">
+                {telemetry.gear}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  gearCommandRef.current.delta += 1;
+                }}
+                className="p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                aria-label="Subir marcha"
+                title="Subir marcha (E)"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
-          {/* Stamina Bar */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <span className="text-[11px] sm:text-xs text-slate-400 hidden sm:inline">Energía</span>
-            <div className="w-14 sm:w-20 h-2 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-400 transition-all duration-100"
-                style={{ width: `${telemetry.stamina}%` }}
-              />
+            <div className="h-5 w-px bg-white/10 shrink-0" />
+
+            {/* Stamina Bar */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <span className="text-[11px] sm:text-xs text-slate-400 hidden sm:inline">
+                Energía
+              </span>
+              <div className="w-14 sm:w-20 h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 transition-all duration-100"
+                  style={{ width: `${telemetry.stamina}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="h-5 w-px bg-white/10 shrink-0" />
+
+            {/* Quick Actions */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => audioEngine.ringBell()}
+                className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="Timbre (B)"
+              >
+                <Bell className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Timbre</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRecoverToRoad}
+                className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="Volver a la calle más cercana (R)"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-sky-400" />
+                Centrar
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTouchControls((v) => !v)}
+                className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                {showTouchControls ? 'Ocultar Táctil' : 'Táctil'}
+              </button>
+            </div>
+
+            {/* Concise Keyboard Guide */}
+            <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 pl-2 border-l border-white/10 shrink-0">
+              <span>W/A/S/D o Flechas</span>
+              <span aria-hidden="true">·</span>
+              <span>Espacio Freno</span>
+              <span aria-hidden="true">·</span>
+              <span>Shift Sprint</span>
+              <span aria-hidden="true">·</span>
+              <span>Q/E Marchas</span>
             </div>
           </div>
-
-          <div className="h-5 w-px bg-white/10 shrink-0" />
-
-          {/* Quick Actions */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => audioEngine.ringBell()}
-              className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              title="Timbre (B)"
-            >
-              <Bell className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Timbre</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleRecoverToRoad}
-              className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              title="Volver a la calle más cercana (R)"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-sky-400" />
-              Centrar
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTouchControls((v) => !v)}
-              className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              {showTouchControls ? 'Ocultar Táctil' : 'Táctil'}
-            </button>
-          </div>
-
-          {/* Concise Keyboard Guide */}
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 pl-2 border-l border-white/10 shrink-0">
-            <span>W/A/S/D o Flechas</span>
-            <span aria-hidden="true">·</span>
-            <span>Espacio Freno</span>
-            <span aria-hidden="true">·</span>
-            <span>Shift Sprint</span>
-            <span aria-hidden="true">·</span>
-            <span>Q/E Marchas</span>
-          </div>
         </div>
-      </div>
       )}
-
-      {/* City & Terrain Selector Modal */}
-      <CitySelectorModal
-        isOpen={cityModalOpen}
-        currentCityId={city.id}
-        onClose={() => setCityModalOpen(false)}
-        onSelectCity={(nextCity) => setCity(nextCity)}
-      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { CityWorldData, GameMode } from '../types/city';
+import { TEAM_CONFIG, type MatchPlayerDoc } from '../types/multiplayer';
 
 interface MinimapProps {
   city: CityWorldData;
@@ -9,9 +10,10 @@ interface MinimapProps {
   currentCheckpointIndex: number;
   circuitFinished: boolean;
   gameMode: GameMode;
+  remotePlayers?: MatchPlayerDoc[];
 }
 
-export const Minimap: React.FC<MinimapProps> = ({
+export const Minimap: React.FC<MinimapProps> = React.memo(({
   city,
   playerX,
   playerZ,
@@ -19,6 +21,7 @@ export const Minimap: React.FC<MinimapProps> = ({
   currentCheckpointIndex,
   circuitFinished,
   gameMode,
+  remotePlayers = [],
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -122,6 +125,21 @@ export const Minimap: React.FC<MinimapProps> = ({
       });
     }
 
+    // Remote Multiplayer Opponents / Teammates
+    for (const rp of remotePlayers) {
+      if (rp.abandoned) continue;
+      const [rx, ry] = toMap(rp.x, rp.z);
+      const dist = Math.hypot(rx, ry);
+      const clamped = dist > half - 8 ? (half - 8) / dist : 1;
+      ctx.beginPath();
+      ctx.arc(rx * clamped, ry * clamped, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = TEAM_CONFIG[rp.team]?.colorHex || '#e2e8f0';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#0f172a';
+      ctx.stroke();
+    }
+
     ctx.restore();
 
     // Fixed Player Arrow pointing Up (-Z)
@@ -140,7 +158,7 @@ export const Minimap: React.FC<MinimapProps> = ({
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-  }, [city, playerX, playerZ, heading, currentCheckpointIndex, circuitFinished, gameMode]);
+  }, [city, playerX, playerZ, heading, currentCheckpointIndex, circuitFinished, gameMode, remotePlayers]);
 
   return (
     <canvas
@@ -151,4 +169,4 @@ export const Minimap: React.FC<MinimapProps> = ({
       aria-label="Minimapa de calles y puntos de control"
     />
   );
-};
+});

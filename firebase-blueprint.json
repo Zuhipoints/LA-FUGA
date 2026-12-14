@@ -1,0 +1,435 @@
+{
+  "entities": {
+    "LoadoutConfig": {
+      "title": "LoadoutConfig",
+      "description": "Configuración equipada de ciclista, modelo de bicicleta y piezas",
+      "type": "object",
+      "properties": {
+        "riderId": {
+          "type": "string",
+          "enum": ["mateo", "valeria", "diego", "camila"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "bikeModelId": {
+          "type": "string",
+          "enum": ["mtb-enduro", "ruta-aero", "gravel-terrazas", "downhill-pro"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "paintId": {
+          "type": "string",
+          "enum": ["amber", "crimson", "carbon", "cobalt", "emerald", "titanium"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "wheelId": {
+          "type": "string",
+          "enum": ["knobby-mtb", "gravel-mix", "aero-carbon", "slick-road"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "handlebarId": {
+          "type": "string",
+          "enum": ["flat-trail", "drop-race", "riser-bmx", "flared-gravel"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "forkId": {
+          "type": "string",
+          "enum": ["rigid-carbon", "xc-120", "double-crown"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["riderId", "bikeModelId", "paintId", "wheelId", "handlebarId", "forkId"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado del jugador con saldo de monedas de oro, artículos desbloqueados y equipamiento actual",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "customName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9]{0,20}$"
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Saldo actual en monedas de oro"
+        },
+        "unlockedRiders": {
+          "type": "array",
+          "description": "Lista de personajes desbloqueados"
+        },
+        "unlockedBikes": {
+          "type": "array",
+          "description": "Lista de bicicletas desbloqueadas"
+        },
+        "unlockedWheels": {
+          "type": "array",
+          "description": "Lista de ruedas desbloqueadas"
+        },
+        "unlockedHandlebars": {
+          "type": "array",
+          "description": "Lista de manillares desbloqueados"
+        },
+        "unlockedForks": {
+          "type": "array",
+          "description": "Lista de horquillas desbloqueadas"
+        },
+        "unlockedPaints": {
+          "type": "array",
+          "description": "Lista de pinturas desbloqueadas"
+        },
+        "loadout": {
+          "type": "object",
+          "$ref": "#/entities/LoadoutConfig"
+        },
+        "activeMatchId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "racesPlayed": {
+          "type": "integer"
+        },
+        "racesWon": {
+          "type": "integer"
+        },
+        "lastSoloClaimAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "coins",
+        "unlockedRiders",
+        "unlockedBikes",
+        "unlockedWheels",
+        "unlockedHandlebars",
+        "unlockedForks",
+        "unlockedPaints",
+        "loadout",
+        "activeMatchId",
+        "racesPlayed",
+        "racesWon",
+        "lastSoloClaimAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Sala multijugador por fase (3, 6, 9 o 12 jugadores) con estado de carrera y ganadores",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "cityId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "cityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phaseSize": {
+          "type": "integer",
+          "enum": [3, 6, 9, 12]
+        },
+        "entryCost": {
+          "type": "integer",
+          "enum": [1000]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "racing", "finished"],
+          "maxLength": 16
+        },
+        "playerCount": {
+          "type": "integer"
+        },
+        "readyCount": {
+          "type": "integer"
+        },
+        "finishCount": {
+          "type": "integer"
+        },
+        "winner1Uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "winner1Name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "winner2Uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "winner2Name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "winner3Uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "winner3Name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "hostUid",
+        "cityId",
+        "cityName",
+        "phaseSize",
+        "entryCost",
+        "status",
+        "playerCount",
+        "readyCount",
+        "finishCount",
+        "winner1Uid",
+        "winner1Name",
+        "winner2Uid",
+        "winner2Name",
+        "winner3Uid",
+        "winner3Name",
+        "createdAt",
+        "startedAt",
+        "updatedAt"
+      ]
+    },
+    "MatchPlayer": {
+      "title": "MatchPlayer",
+      "description": "Participante dentro de una sala multijugador con equipo, estado listo y telemetría en vivo",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "team": {
+          "type": "string",
+          "enum": ["ambar", "esmeralda", "cobalto"],
+          "maxLength": 20
+        },
+        "slotIndex": {
+          "type": "integer"
+        },
+        "loadout": {
+          "type": "object",
+          "$ref": "#/entities/LoadoutConfig"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "entryPaid": {
+          "type": "boolean"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "heading": {
+          "type": "number"
+        },
+        "pitchAngle": {
+          "type": "number"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "checkpointIndex": {
+          "type": "integer"
+        },
+        "finished": {
+          "type": "boolean"
+        },
+        "finishOrder": {
+          "type": "integer"
+        },
+        "finishTimeSeconds": {
+          "type": "number"
+        },
+        "rewardClaimed": {
+          "type": "boolean"
+        },
+        "abandoned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "team",
+        "slotIndex",
+        "loadout",
+        "ready",
+        "entryPaid",
+        "x",
+        "y",
+        "z",
+        "heading",
+        "pitchAngle",
+        "speed",
+        "checkpointIndex",
+        "finished",
+        "finishOrder",
+        "finishTimeSeconds",
+        "rewardClaimed",
+        "abandoned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Reserva única en red de nombre personalizado alfanumérico (se libera al cambiarlo o borrarlo)",
+      "type": "object",
+      "properties": {
+        "normalizedName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9]{3,20}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9]{3,20}$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["normalizedName", "displayName", "ownerUid", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Registro Top 10 de mejor tiempo de vuelta y kilometraje en el circuito",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "bestTimeSeconds": {
+          "type": "number"
+        },
+        "bestDistanceMeters": {
+          "type": "number"
+        },
+        "bikeModelId": {
+          "type": "string",
+          "enum": ["mtb-enduro", "ruta-aero", "gravel-terrazas", "downhill-pro"],
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "playerName", "bestTimeSeconds", "bestDistanceMeters", "bikeModelId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil, cartera de monedas de oro e inventario desbloqueado del jugador"
+    },
+    "/usernames/{nameKey}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Nombres de jugador únicos en la red para evitar duplicados"
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Ranking Top 10 de mejores tiempos de vuelta y kilometraje"
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "Salas activas y finalizadas de carreras multijugador por fase"
+    },
+    "/matches/{matchId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/MatchPlayer" },
+      "description": "Corredores inscritos en cada sala con equipo, estado listo y posición en vivo"
+    }
+  }
+}
