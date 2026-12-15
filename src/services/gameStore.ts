@@ -27,7 +27,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../firebase';
-import { DEFAULT_LOADOUT, type PlayerLoadout } from '../types/customization';
+import { BIKE_MODELS, DEFAULT_LOADOUT, type PlayerLoadout } from '../types/customization';
 import {
   COIN_SHOP_PACKAGES,
   getPrizeForPlacement,
@@ -68,7 +68,7 @@ export function computeGridSpawn(
   const row = Math.floor(slotIndex / 3);
   const col = (slotIndex % 3) - 1; // -1, 0, +1
   const lateralOffset = col * 1.95;
-  // Place all 4 starting rows (0..11) cleanly on the start straight strictly behind the +14m SALIDA gate
+  // Place all 4 starting rows (0..11) cleanly on the start straight strictly behind the +14m INICIO gate
   const aheadOffset = 10.5 - row * 2.5;
 
   const x = city.spawn.x + rx * lateralOffset + fx * aheadOffset;
@@ -228,6 +228,13 @@ export async function purchaseShopItem(
 ): Promise<void> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
+
+  if (category === 'bike') {
+    const bikePreset = BIKE_MODELS.find((b) => b.id === itemId);
+    if (!bikePreset || bikePreset.comingSoon) {
+      throw new Error('Esta bicicleta PRO estará disponible próximamente.');
+    }
+  }
 
   try {
     await runTransaction(db, async (tx) => {
@@ -443,6 +450,30 @@ export function subscribePendingPagoMovilRequestsForAdmin(
     (error) => {
       if (onError) {
         onError(error instanceof Error ? error.message : 'Error cargando pagos pendientes.');
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeApprovedPagoMovilRequestsForAdmin(
+  onData: (requests: PagoMovilRequestDoc[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const path = 'pagomovil_requests';
+  const q = query(collection(db, path), where('status', '==', 'approved'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PagoMovilRequestDoc)
+        .sort((a, b) => b.id.localeCompare(a.id));
+      onData(list);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Error cargando ingresos aprobados.');
         return;
       }
       handleFirestoreError(error, OperationType.LIST, path);
@@ -888,6 +919,7 @@ export async function joinMatchRoom(
         pitchAngle: 0,
         speed: 0,
         checkpointIndex: 0,
+        elbowDir: 0,
         finished: false,
         finishOrder: 0,
         finishTimeSeconds: 0,
@@ -1187,6 +1219,7 @@ export async function syncPlayerTelemetry(
     pitchAngle: number;
     speed: number;
     checkpointIndex: number;
+    elbowDir?: -1 | 0 | 1;
   }
 ): Promise<void> {
   const path = `matches/${matchId}/players/${uid}`;
@@ -1199,6 +1232,7 @@ export async function syncPlayerTelemetry(
       pitchAngle: Number(telemetry.pitchAngle.toFixed(3)),
       speed: Number(telemetry.speed.toFixed(2)),
       checkpointIndex: telemetry.checkpointIndex,
+      elbowDir: telemetry.elbowDir ?? 0,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1261,8 +1295,7 @@ export async function finishMultiplayerRace(
         updatedAt: now,
       });
 
-      const shouldFinishMatch =
-        (match.phaseSize === 3 && order >= 1) || order >= match.playerCount;
+      const shouldFinishMatch = order >= 1;
 
       const matchPatch: Record<string, unknown> = {
         finishCount: order,

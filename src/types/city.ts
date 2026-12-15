@@ -104,4 +104,6 @@ export interface BikeTelemetry {
   driftIntensity: number;
   crashed: boolean;
   crashReason: string | null;
+  elbowSide: -1 | 0 | 1;
+  elbowCooldownRatio: number;
 }

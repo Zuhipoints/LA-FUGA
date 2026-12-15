@@ -1326,7 +1326,7 @@ function buildStartAndFinishGates(city: CityWorldData): THREE.Group[] {
   const path = city.circuitPath;
   if (!path || path.length < 4) return gates;
 
-  // 1. Start Line (Línea de Salida) placed 14m ahead of spawn along initial heading so all 4 grid rows sit clearly behind it
+  // 1. Start Line (Línea de Inicio) placed 14m ahead of spawn along initial heading so all 4 grid rows sit clearly behind it
   const sHeading = city.spawn.heading;
   const fx = -Math.sin(sHeading);
   const fz = -Math.cos(sHeading);
@@ -1336,14 +1336,14 @@ function buildStartAndFinishGates(city: CityWorldData): THREE.Group[] {
       city.spawn.z + fz * 14.0,
       sHeading,
       city,
-      'SALIDA · LA FUGA',
+      'INICIO · LA FUGA',
       '#10b981',
       '#f8fafc',
       '#10b981'
     )
   );
 
-  // 2. Finish Line (Línea Final) placed at final checkpoint arrival
+  // 2. Finish Line (Meta · Salida) placed at final checkpoint arrival
   const lastCp = city.checkpoints[city.checkpoints.length - 1];
   const prevRef = path[path.length - 3] ?? path[0];
   if (lastCp) {
@@ -1356,7 +1356,7 @@ function buildStartAndFinishGates(city: CityWorldData): THREE.Group[] {
         lastCp.z,
         fHeading,
         city,
-        'META · FINAL',
+        'META · SALIDA',
         '#f59e0b',
         '#ffffff',
         '#0f172a'

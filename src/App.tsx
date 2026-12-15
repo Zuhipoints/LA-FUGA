@@ -48,6 +48,7 @@ import {
   signOutUser,
   submitLeaderboardRecord,
   submitPagoMovilRequest,
+  subscribeApprovedPagoMovilRequestsForAdmin,
   subscribeMatchRoom,
   subscribePendingPagoMovilRequestsForAdmin,
   subscribeTopLeaderboard,
@@ -64,7 +65,7 @@ import type {
   GameMode,
   TimeOfDay,
 } from './types/city';
-import { DEFAULT_LOADOUT, type PlayerLoadout } from './types/customization';
+import { BIKE_MODELS, DEFAULT_LOADOUT, type PlayerLoadout } from './types/customization';
 import {
   ADMIN_VALIDATOR_EMAIL,
   getPrizeForPlacement,
@@ -131,6 +132,7 @@ export default function App() {
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntryDoc[]>([]);
   const [userPagoMovilRequests, setUserPagoMovilRequests] = useState<PagoMovilRequestDoc[]>([]);
   const [adminPendingPagoMovil, setAdminPendingPagoMovil] = useState<PagoMovilRequestDoc[]>([]);
+  const [adminApprovedPagoMovil, setAdminApprovedPagoMovil] = useState<PagoMovilRequestDoc[]>([]);
   const [countdownSeconds, setCountdownSeconds] = useState(0);
   const [goFlash, setGoFlash] = useState(false);
   const [soloGridSlot, setSoloGridSlot] = useState(0);
@@ -157,7 +159,12 @@ export default function App() {
 
   const audioEngine = useMemo(() => new BikeAudioEngine(), []);
   const virtualInputRef = useRef<Partial<BikeInputState>>({});
-  const gearCommandRef = useRef({ delta: 0, resetTrigger: 0, recoverTrigger: 0 });
+  const gearCommandRef = useRef<{
+    delta: number;
+    resetTrigger: number;
+    recoverTrigger: number;
+    elbowDir: -1 | 0 | 1;
+  }>({ delta: 0, resetTrigger: 0, recoverTrigger: 0, elbowDir: 0 });
   const finishHandledRef = useRef(false);
   const startedRaceMatchIdRef = useRef<string | null>(null);
   const raceStartTimestampRef = useRef<number>(Date.now());
@@ -229,11 +236,12 @@ export default function App() {
     authUser?.emailVerified && authUser.email?.toLowerCase() === ADMIN_VALIDATOR_EMAIL
   );
 
-  // Subscribe to user's PagoMóvil requests (and admin queue if verified admin) while Coin Shop is open
+  // Subscribe to user's PagoMóvil requests (and admin pending/approved totals if verified admin) while Coin Shop is open
   useEffect(() => {
     if (!authReady || !authUser || !coinShopOpen) {
       setUserPagoMovilRequests([]);
       setAdminPendingPagoMovil([]);
+      setAdminApprovedPagoMovil([]);
       return;
     }
     const unsubUser = subscribeUserPagoMovilRequests(
@@ -241,15 +249,22 @@ export default function App() {
       setUserPagoMovilRequests,
       (errMsg) => setUiError(errMsg)
     );
-    const unsubAdmin = isAdminValidator
+    const unsubAdminPending = isAdminValidator
       ? subscribePendingPagoMovilRequestsForAdmin(
           setAdminPendingPagoMovil,
           (errMsg) => setUiError(errMsg)
         )
       : undefined;
+    const unsubAdminApproved = isAdminValidator
+      ? subscribeApprovedPagoMovilRequestsForAdmin(
+          setAdminApprovedPagoMovil,
+          (errMsg) => setUiError(errMsg)
+        )
+      : undefined;
     return () => {
       unsubUser();
-      unsubAdmin?.();
+      unsubAdminPending?.();
+      unsubAdminApproved?.();
     };
   }, [authReady, authUser, coinShopOpen, isAdminValidator]);
 
@@ -359,6 +374,7 @@ export default function App() {
   const handleEquipLoadout = useCallback(
     (next: PlayerLoadout) => {
       if (activeMatchId || !inMenu) return;
+      if (BIKE_MODELS.find((b) => b.id === next.bikeModelId)?.comingSoon) return;
       setEquippedLoadout(next);
       setPreviewLoadout(next);
       try {
@@ -381,6 +397,9 @@ export default function App() {
       nextLoadout: PlayerLoadout
     ) => {
       if (!authUser || activeMatchId || !inMenu) return;
+      if (category === 'bike' && BIKE_MODELS.find((b) => b.id === itemId)?.comingSoon) {
+        return;
+      }
       setBusy(true);
       setUiError(null);
       try {
@@ -681,6 +700,7 @@ export default function App() {
       pitchAngle: number;
       speed: number;
       checkpointIndex: number;
+      elbowDir?: -1 | 0 | 1;
     }) => {
       if (!activeMatchId || !authUser) return;
       void syncPlayerTelemetry(activeMatchId, authUser.uid, snapshot);
@@ -712,6 +732,8 @@ export default function App() {
       driftIntensity: 0,
       crashed: false,
       crashReason: null,
+      elbowSide: 0,
+      elbowCooldownRatio: 0,
     };
   });
 
@@ -1031,6 +1053,7 @@ export default function App() {
         isAdmin={isAdminValidator}
         userRequests={userPagoMovilRequests}
         adminPendingRequests={adminPendingPagoMovil}
+        adminApprovedRequests={adminApprovedPagoMovil}
         busy={busy}
         errorMsg={uiError}
         onClose={() => setCoinShopOpen(false)}
@@ -1343,29 +1366,21 @@ export default function App() {
               </div>
             </div>
 
-            {/* Multiplayer Top-3 Podium Breakdown */}
+            {/* Multiplayer Single-Winner Podium Breakdown */}
             {isMultiplayerRace && activeMatch && (
               <div className="space-y-1.5 text-xs bg-slate-900/70 border border-white/10 rounded-xl p-3">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                  Podio Oficial
+                  Ganador Único de la Carrera
                 </div>
-                {activeMatch.winner1Name && (
+                {activeMatch.winner1Name ? (
                   <div className="flex justify-between text-amber-300 font-semibold">
                     <span>1º {activeMatch.winner1Name}</span>
-                    <span>10,000 monedas</span>
+                    <span>
+                      {getPrizeForPlacement(activeMatch.phaseSize, 1).toLocaleString()} monedas
+                    </span>
                   </div>
-                )}
-                {activeMatch.phaseSize > 3 && activeMatch.winner2Name && (
-                  <div className="flex justify-between text-slate-200">
-                    <span>2º {activeMatch.winner2Name}</span>
-                    <span>7,000 monedas</span>
-                  </div>
-                )}
-                {activeMatch.phaseSize > 3 && activeMatch.winner3Name && (
-                  <div className="flex justify-between text-slate-300">
-                    <span>3º {activeMatch.winner3Name}</span>
-                    <span>4,000 monedas</span>
-                  </div>
+                ) : (
+                  <div className="text-slate-400">Registrando ganador oficial...</div>
                 )}
               </div>
             )}
@@ -1410,13 +1425,13 @@ export default function App() {
             {countdownSeconds > 0 ? (
               <>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
-                  Línea de Salida · Parrilla Aleatoria
+                  Línea de Inicio · Parrilla Aleatoria
                 </div>
                 <div className="text-4xl sm:text-5xl font-extrabold font-display text-white tabular-nums leading-none">
                   {countdownSeconds}s
                 </div>
                 <div className="text-xs text-slate-200">
-                  Sales en posición{' '}
+                  Inicias en posición{' '}
                   <strong className="text-emerald-300 font-bold">#{localGridSlot + 1}</strong> ·
                   Prepárate para pedalear
                 </div>
@@ -1440,7 +1455,7 @@ export default function App() {
               </>
             ) : (
               <div className="text-2xl sm:text-3xl font-extrabold font-display text-emerald-400 tracking-wide">
-                ¡SALIDA! ¡A RODAR!
+                ¡INICIO! ¡A RODAR!
               </div>
             )}
           </div>
@@ -1454,19 +1469,32 @@ export default function App() {
             dockOpen ? 'bottom-[88px] sm:bottom-24' : 'bottom-12 sm:bottom-14'
           }`}
         >
-          {/* Far Left Steering */}
-          <button
-            type="button"
-            onContextMenu={(e) => e.preventDefault()}
-            onPointerDown={() => setVirtualKey('left', true)}
-            onPointerUp={() => setVirtualKey('left', false)}
-            onPointerCancel={() => setVirtualKey('left', false)}
-            onPointerLeave={() => setVirtualKey('left', false)}
-            className="pointer-events-auto touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
-            aria-label="Girar izquierda"
-          >
-            ←
-          </button>
+          {/* Far Left Steering + Left Elbow */}
+          <div className="pointer-events-auto flex flex-col items-start gap-2">
+            <button
+              type="button"
+              disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
+              onClick={() => {
+                audioEngine.unlock();
+                gearCommandRef.current.elbowDir = -1;
+              }}
+              className="touch-none select-none px-3 py-1.5 rounded-xl bg-slate-950/90 border border-amber-400/45 disabled:opacity-45 text-amber-300 font-bold text-[11px] shadow-lg active:bg-amber-500 active:text-slate-950"
+            >
+              Codazo ←
+            </button>
+            <button
+              type="button"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={() => setVirtualKey('left', true)}
+              onPointerUp={() => setVirtualKey('left', false)}
+              onPointerCancel={() => setVirtualKey('left', false)}
+              onPointerLeave={() => setVirtualKey('left', false)}
+              className="touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
+              aria-label="Girar izquierda"
+            >
+              ←
+            </button>
+          </div>
 
           {/* Center Brake & Pedal */}
           <div className="pointer-events-auto flex items-center gap-2 sm:gap-3">
@@ -1494,19 +1522,32 @@ export default function App() {
             </button>
           </div>
 
-          {/* Far Right Steering */}
-          <button
-            type="button"
-            onContextMenu={(e) => e.preventDefault()}
-            onPointerDown={() => setVirtualKey('right', true)}
-            onPointerUp={() => setVirtualKey('right', false)}
-            onPointerCancel={() => setVirtualKey('right', false)}
-            onPointerLeave={() => setVirtualKey('right', false)}
-            className="pointer-events-auto touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
-            aria-label="Girar derecha"
-          >
-            →
-          </button>
+          {/* Far Right Steering + Right Elbow */}
+          <div className="pointer-events-auto flex flex-col items-end gap-2">
+            <button
+              type="button"
+              disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
+              onClick={() => {
+                audioEngine.unlock();
+                gearCommandRef.current.elbowDir = 1;
+              }}
+              className="touch-none select-none px-3 py-1.5 rounded-xl bg-slate-950/90 border border-amber-400/45 disabled:opacity-45 text-amber-300 font-bold text-[11px] shadow-lg active:bg-amber-500 active:text-slate-950"
+            >
+              Codazo →
+            </button>
+            <button
+              type="button"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={() => setVirtualKey('right', true)}
+              onPointerUp={() => setVirtualKey('right', false)}
+              onPointerCancel={() => setVirtualKey('right', false)}
+              onPointerLeave={() => setVirtualKey('right', false)}
+              className="touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
+              aria-label="Girar derecha"
+            >
+              →
+            </button>
+          </div>
         </div>
       )}
 
@@ -1594,6 +1635,38 @@ export default function App() {
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
+                disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
+                onClick={() => {
+                  audioEngine.unlock();
+                  gearCommandRef.current.elbowDir = -1;
+                }}
+                className={`px-2 py-1.5 sm:px-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  telemetry.elbowSide === -1
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 disabled:opacity-45 text-amber-300'
+                }`}
+                title="Codazo izquierdo (Z)"
+              >
+                ← Codazo (Z)
+              </button>
+              <button
+                type="button"
+                disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
+                onClick={() => {
+                  audioEngine.unlock();
+                  gearCommandRef.current.elbowDir = 1;
+                }}
+                className={`px-2 py-1.5 sm:px-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  telemetry.elbowSide === 1
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 disabled:opacity-45 text-amber-300'
+                }`}
+                title="Codazo derecho (X)"
+              >
+                Codazo → (X)
+              </button>
+              <button
+                type="button"
                 onClick={() => audioEngine.ringBell()}
                 className="px-2 py-1.5 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
                 title="Timbre (B)"
@@ -1625,7 +1698,7 @@ export default function App() {
               <span aria-hidden="true">·</span>
               <span>Espacio Freno</span>
               <span aria-hidden="true">·</span>
-              <span>Shift Sprint</span>
+              <span>Z/X Codazo</span>
               <span aria-hidden="true">·</span>
               <span>Q/E Marchas</span>
             </div>

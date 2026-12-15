@@ -159,7 +159,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'displayName', 'team', 'slotIndex', 'loadout',
           'ready', 'entryPaid', 'x', 'y', 'z', 'heading', 'pitchAngle',
-          'speed', 'checkpointIndex', 'finished', 'finishOrder',
+          'speed', 'checkpointIndex', 'elbowDir', 'finished', 'finishOrder',
           'finishTimeSeconds', 'rewardClaimed', 'abandoned',
           'createdAt', 'updatedAt'
         ]) &&
@@ -177,6 +177,7 @@ service cloud.firestore {
         data.pitchAngle is number && data.pitchAngle >= -3.2 && data.pitchAngle <= 3.2 &&
         data.speed is number && data.speed >= -20 && data.speed <= 120 &&
         data.checkpointIndex is int && data.checkpointIndex >= 0 && data.checkpointIndex <= 200 &&
+        (!('elbowDir' in data) || (data.elbowDir is int && data.elbowDir in [-1, 0, 1])) &&
         data.finished is bool &&
         data.finishOrder is int && data.finishOrder >= 0 && data.finishOrder <= 12 &&
         data.finishTimeSeconds is number && data.finishTimeSeconds >= 0 && data.finishTimeSeconds <= 86400 &&
@@ -208,11 +209,11 @@ service cloud.firestore {
         data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 60 &&
         data.packageId is string &&
         (
-          (data.packageId == 'pack-starter' && data.coins == 2500 && data.usdAmount == 1.99) ||
-          (data.packageId == 'pack-popular' && data.coins == 7500 && data.usdAmount == 4.99) ||
-          (data.packageId == 'pack-pro' && data.coins == 18000 && data.usdAmount == 9.99) ||
-          (data.packageId == 'pack-elite' && data.coins == 45000 && data.usdAmount == 19.99) ||
-          (data.packageId == 'pack-legend' && data.coins == 120000 && data.usdAmount == 49.99)
+          (data.packageId == 'pack-starter' && data.coins == 2500 && (data.usdAmount == 0.5 || data.usdAmount == 1.99)) ||
+          (data.packageId == 'pack-popular' && data.coins == 7500 && (data.usdAmount == 1.25 || data.usdAmount == 4.99)) ||
+          (data.packageId == 'pack-pro' && data.coins == 18000 && (data.usdAmount == 2.5 || data.usdAmount == 9.99)) ||
+          (data.packageId == 'pack-elite' && data.coins == 45000 && (data.usdAmount == 5.0 || data.usdAmount == 19.99)) ||
+          (data.packageId == 'pack-legend' && data.coins == 120000 && (data.usdAmount == 12.5 || data.usdAmount == 49.99))
         ) &&
         data.coins is int &&
         data.usdAmount is number &&
@@ -309,28 +310,31 @@ service cloud.firestore {
             incoming().activeMatchId == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'activeMatchId', 'updatedAt'])
           ) ||
-          // Action 5: Claim Multiplayer podium prize atomically with player rewardClaimed=true
+          // Action 5: Claim Multiplayer 1st-place winner prize atomically with player rewardClaimed=true
           (
             isOwner(userId) &&
             existing().activeMatchId.size() > 0 &&
             isValidId(existing().activeMatchId) &&
             get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finished == true &&
             get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.rewardClaimed == false &&
+            get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 1 &&
             getAfter(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.rewardClaimed == true &&
             (
               (
-                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 1 &&
-                incoming().coins == existing().coins + 10000
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize == 3 &&
+                incoming().coins == existing().coins + 3000
               ) ||
               (
-                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize > 3 &&
-                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 2 &&
-                incoming().coins == existing().coins + 7000
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize == 6 &&
+                incoming().coins == existing().coins + 5000
               ) ||
               (
-                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize > 3 &&
-                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)/players/$(userId)).data.finishOrder == 3 &&
-                incoming().coins == existing().coins + 4000
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize == 9 &&
+                incoming().coins == existing().coins + 8000
+              ) ||
+              (
+                get(/databases/$(database)/documents/matches/$(existing().activeMatchId)).data.phaseSize == 12 &&
+                incoming().coins == existing().coins + 11000
               )
             ) &&
             incoming().racesWon >= existing().racesWon &&
@@ -555,7 +559,7 @@ service cloud.firestore {
               existing().abandoned == false &&
               existing().finished == false &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'x', 'y', 'z', 'heading', 'pitchAngle', 'speed', 'checkpointIndex', 'updatedAt'
+                'x', 'y', 'z', 'heading', 'pitchAngle', 'speed', 'checkpointIndex', 'elbowDir', 'updatedAt'
               ])
             ) ||
             // Action 3: Cross finish line
@@ -610,6 +614,13 @@ service cloud.firestore {
         incoming().status == 'pending' &&
         incoming().rejectionReason == '' &&
         incoming().reviewedBy == '' &&
+        (
+          (incoming().packageId == 'pack-starter' && incoming().usdAmount == 0.5) ||
+          (incoming().packageId == 'pack-popular' && incoming().usdAmount == 1.25) ||
+          (incoming().packageId == 'pack-pro' && incoming().usdAmount == 2.5) ||
+          (incoming().packageId == 'pack-elite' && incoming().usdAmount == 5.0) ||
+          (incoming().packageId == 'pack-legend' && incoming().usdAmount == 12.5)
+        ) &&
         incoming().paidBs >= incoming().expectedBs * 0.99 &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&

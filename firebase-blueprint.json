@@ -299,6 +299,10 @@
         "checkpointIndex": {
           "type": "integer"
         },
+        "elbowDir": {
+          "type": "integer",
+          "enum": [-1, 0, 1]
+        },
         "finished": {
           "type": "boolean"
         },
@@ -411,7 +415,7 @@
     },
     "PagoMovilRequest": {
       "title": "PagoMovilRequest",
-      "description": "Solicitud de recarga de monedas por PagoMóvil (0102) calculada a tasa oficial BCV para validación en Firebase",
+      "description": "Solicitud de recarga de monedas por PagoMóvil (0102) desde $0.50 USD calculada a tasa oficial BCV para validación en Firebase",
       "type": "object",
       "properties": {
         "id": {

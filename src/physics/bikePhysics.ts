@@ -50,7 +50,14 @@ export interface BikePhysicsState {
   recoveryGraceTimer: number; // brief grace period after standing back up
   justCrashed: boolean;
   crashReason: string | null;
+  elbowSide: -1 | 0 | 1; // -1 = left elbow, 1 = right elbow, 0 = idle
+  elbowTimer: number; // remaining seconds of active strike
+  elbowCooldown: number; // remaining cooldown seconds before next strike
+  hitGraceTimer: number; // brief immunity after receiving a rival elbow hit
 }
+
+export const ELBOW_STRIKE_DURATION = 0.42;
+export const ELBOW_STRIKE_COOLDOWN = 0.95;
 
 // 7-speed virtual gear ratios: Gear 1 = high torque hill climb, Gear 7 = top flat/descent speed
 const GEAR_MAX_SPEED_MS = [6.2, 8.8, 11.4, 14.0, 16.8, 19.8, 23.0];
@@ -111,6 +118,10 @@ export function createInitialBikeState(city: CityWorldData): BikePhysicsState {
     recoveryGraceTimer: 0,
     justCrashed: false,
     crashReason: null,
+    elbowSide: 0,
+    elbowTimer: 0,
+    elbowCooldown: 0,
+    hitGraceTimer: 0,
   };
 }
 
@@ -254,6 +265,57 @@ function triggerCrash(
   state.driftIntensity = 0;
   state.driftYaw = 0;
   state.washoutMeter = 0;
+  state.elbowSide = 0;
+  state.elbowTimer = 0;
+}
+
+export function triggerElbowStrike(state: BikePhysicsState, side: -1 | 1): boolean {
+  if (state.circuitFinished || state.crashTimer > 0 || state.elbowCooldown > 0) {
+    return false;
+  }
+  state.elbowSide = side;
+  state.elbowTimer = ELBOW_STRIKE_DURATION;
+  state.elbowCooldown = ELBOW_STRIKE_COOLDOWN;
+  return true;
+}
+
+export function applyOpponentElbowHit(
+  state: BikePhysicsState,
+  attackerX: number,
+  attackerZ: number,
+  attackerSpeed: number,
+  elbowSide: -1 | 1
+): 'crashed' | 'slowed' | 'ignored' {
+  if (
+    state.circuitFinished ||
+    state.crashTimer > 0 ||
+    state.recoveryGraceTimer > 0 ||
+    state.hitGraceTimer > 0
+  ) {
+    return 'ignored';
+  }
+  state.hitGraceTimer = 1.45;
+  const dx = state.x - attackerX;
+  const dz = state.z - attackerZ;
+  const len = Math.hypot(dx, dz) || 1;
+  const pushX = dx / len;
+  const pushZ = dz / len;
+
+  const totalSpeed = Math.hypot(state.velX, state.velZ);
+  if (totalSpeed > 9.5 || Math.abs(attackerSpeed) > 11.5) {
+    triggerCrash(state, '¡Codazo lateral de rival!', elbowSide);
+    state.x += pushX * 0.45;
+    state.z += pushZ * 0.45;
+    return 'crashed';
+  }
+
+  state.velX = state.velX * 0.52 + pushX * 3.8;
+  state.velZ = state.velZ * 0.52 + pushZ * 3.8;
+  state.speed *= 0.52;
+  state.driftIntensity = Math.max(state.driftIntensity, 0.72);
+  state.washoutMeter = Math.min(0.85, state.washoutMeter + 0.48);
+  state.leanAngle = Math.max(-0.54, Math.min(0.54, state.leanAngle + elbowSide * 0.34));
+  return 'slowed';
 }
 
 export function stepBikePhysics(
@@ -300,6 +362,18 @@ export function stepBikePhysics(
 
   if (state.recoveryGraceTimer > 0) {
     state.recoveryGraceTimer = Math.max(0, state.recoveryGraceTimer - dt);
+  }
+  if (state.hitGraceTimer > 0) {
+    state.hitGraceTimer = Math.max(0, state.hitGraceTimer - dt);
+  }
+  if (state.elbowCooldown > 0) {
+    state.elbowCooldown = Math.max(0, state.elbowCooldown - dt);
+  }
+  if (state.elbowTimer > 0) {
+    state.elbowTimer = Math.max(0, state.elbowTimer - dt);
+    if (state.elbowTimer <= 0) {
+      state.elbowSide = 0;
+    }
   }
 
   // Handle active Crash / Fall Recovery

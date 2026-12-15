@@ -326,7 +326,7 @@ export function buildTrailAndUrbanSigns(
   const path = city.circuitPath;
   if (path && path.length >= 6) {
     const placedWarningCoords: Point2D[] = [];
-    const rockyIndices = new Set([9, 19, 29]);
+    const rockyIndices = new Set([9, 21, 34]);
 
     const tooCloseToWarning = (wx: number, wz: number) =>
       placedWarningCoords.some((p) => Math.hypot(p.x - wx, p.z - wz) < 28);

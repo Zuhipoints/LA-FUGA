@@ -30,6 +30,8 @@ export interface BicycleRig {
     driftYaw?: number;
     sprintFactor: number;
     isNightOrSunset: boolean;
+    elbowStrikeSide?: -1 | 0 | 1;
+    elbowStrikeProgress?: number;
   }) => void;
   updateGuidanceArrow: (params: {
     visible: boolean;
@@ -88,7 +90,8 @@ function buildWheel(
   tireMat: THREE.Material,
   rimMat: THREE.Material,
   carbonRimMat: THREE.Material,
-  spokeMat: THREE.Material
+  spokeMat: THREE.Material,
+  accentRingMat?: THREE.Material
 ): THREE.Group {
   const wheel = new THREE.Group();
 
@@ -108,6 +111,15 @@ function buildWheel(
   );
   rim.rotation.y = Math.PI / 2;
   wheel.add(rim);
+
+  if (accentRingMat) {
+    const accentRing = new THREE.Mesh(
+      new THREE.TorusGeometry(Math.max(0.14, rimRadius - 0.022), 0.011, 6, 24),
+      accentRingMat
+    );
+    accentRing.rotation.y = Math.PI / 2;
+    wheel.add(accentRing);
+  }
 
   if (tireThickness >= 0.048) {
     const knobGeo = new THREE.BoxGeometry(tireThickness * 1.4, 0.015, 0.028);
@@ -171,26 +183,76 @@ export function createBicycleRig(
   tiltGroup.rotation.order = 'YXZ';
   root.add(tiltGroup);
 
+  const isProNeon = bikeModel.id === 'pro-neon';
+  const isProGold = bikeModel.id === 'pro-dorada';
+
   // Use MeshStandardMaterial (no expensive clearcoat shader passes) for high FPS
-  const frameMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(paint.hex),
-    metalness: Math.min(0.85, paint.metalness + 0.15),
-    roughness: Math.max(0.18, paint.roughness * 0.85),
-  });
+  const frameMat = isProNeon
+    ? new THREE.MeshStandardMaterial({
+        color: 0x0b1020,
+        metalness: 0.78,
+        roughness: 0.22,
+        emissive: 0x083344,
+        emissiveIntensity: 0.35,
+      })
+    : isProGold
+    ? new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        metalness: 0.94,
+        roughness: 0.14,
+        emissive: 0x713f12,
+        emissiveIntensity: 0.22,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: new THREE.Color(paint.hex),
+        metalness: Math.min(0.85, paint.metalness + 0.15),
+        roughness: Math.max(0.18, paint.roughness * 0.85),
+      });
+
+  const proNeonCyanMat = isProNeon
+    ? new THREE.MeshStandardMaterial({
+        color: 0x22d3ee,
+        emissive: 0x00f5d4,
+        emissiveIntensity: 1.5,
+        metalness: 0.3,
+        roughness: 0.2,
+      })
+    : null;
+  const proNeonMagentaMat = isProNeon
+    ? new THREE.MeshStandardMaterial({
+        color: 0xf472b6,
+        emissive: 0xf72585,
+        emissiveIntensity: 1.3,
+        metalness: 0.3,
+        roughness: 0.22,
+      })
+    : null;
+  const proGoldHighlightMat = isProGold
+    ? new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        metalness: 0.96,
+        roughness: 0.12,
+        emissive: 0x854d0e,
+        emissiveIntensity: 0.25,
+      })
+    : null;
+
   const carbonMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
+    color: isProGold ? 0x0f172a : 0x1e293b,
     metalness: 0.35,
     roughness: 0.52,
   });
   const stanchionMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    metalness: 0.85,
-    roughness: 0.2,
+    color: isProNeon ? 0x22d3ee : isProGold ? 0xfde047 : 0xfbbf24,
+    emissive: isProNeon ? 0x06b6d4 : 0x000000,
+    emissiveIntensity: isProNeon ? 0.65 : 0,
+    metalness: 0.88,
+    roughness: 0.18,
   });
   const alloyMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    metalness: 0.86,
-    roughness: 0.2,
+    color: isProGold ? 0xfacc15 : isProNeon ? 0x38bdf8 : 0xe2e8f0,
+    metalness: 0.88,
+    roughness: 0.18,
   });
   const tireMat = new THREE.MeshStandardMaterial({
     color: 0x111827,
@@ -238,7 +300,10 @@ export function createBicycleRig(
   const axleY = wheelRadius + wheelOpt.tireThickness;
   const yLift = wheelOpt.tireThickness * 0.55;
   const ts = bikeModel.tubeScale;
-  const isSloping = bikeModel.id === 'mtb-enduro' || bikeModel.id === 'downhill-pro';
+  const isSloping =
+    bikeModel.id === 'mtb-enduro' ||
+    bikeModel.id === 'downhill-pro' ||
+    isProNeon;
 
   const rearAxle = new THREE.Vector3(0, axleY, 0.56);
   const frontAxle = new THREE.Vector3(0, axleY, -0.58);
@@ -247,16 +312,20 @@ export function createBicycleRig(
   const headTop = new THREE.Vector3(0, (isSloping ? 0.84 : 0.81) + yLift, -0.44);
   const headBottom = new THREE.Vector3(0, 0.68 + yLift, -0.48);
 
+  const wheelAccentMat = proNeonCyanMat ?? proGoldHighlightMat ?? undefined;
+  const rimDeepMat = proGoldHighlightMat ?? carbonMat;
+
   // Rear Wheel
   const rearWheel = buildWheel(
     wheelRadius,
     wheelOpt.tireThickness,
-    wheelOpt.deepRim,
+    wheelOpt.deepRim || isProNeon || isProGold,
     wheelOpt.spokeCount,
     tireMat,
     alloyMat,
-    carbonMat,
-    alloyMat
+    rimDeepMat,
+    alloyMat,
+    wheelAccentMat
   );
   rearWheel.position.copy(rearAxle);
   tiltGroup.add(rearWheel);
@@ -266,6 +335,50 @@ export function createBicycleRig(
   tiltGroup.add(makeTubeBetween(seatCluster, headTop, 0.023 * ts, frameMat));
   tiltGroup.add(makeTubeBetween(bbPos, headBottom, 0.028 * ts, frameMat));
   tiltGroup.add(makeTubeBetween(headBottom, headTop, 0.026 * ts, frameMat));
+
+  if (proNeonCyanMat && proNeonMagentaMat) {
+    // Emissive cyber LED strips along top tube, down tube & rear seatstays
+    tiltGroup.add(
+      makeTubeBetween(
+        new THREE.Vector3(0, seatCluster.y + 0.012, seatCluster.z - 0.03),
+        new THREE.Vector3(0, headTop.y + 0.012, headTop.z + 0.03),
+        0.0085,
+        proNeonCyanMat,
+        false
+      ),
+      makeTubeBetween(
+        new THREE.Vector3(0, bbPos.y + 0.018, bbPos.z - 0.03),
+        new THREE.Vector3(0, headBottom.y - 0.01, headBottom.z + 0.02),
+        0.0095,
+        proNeonMagentaMat,
+        false
+      ),
+      makeTubeBetween(
+        new THREE.Vector3(0, 0.64 + yLift, -0.06),
+        new THREE.Vector3(0, 0.43 + yLift, 0.14),
+        0.02,
+        proNeonCyanMat,
+        false
+      )
+    );
+  } else if (proGoldHighlightMat) {
+    // Sovereign 24K Gold double-aero brace + sculpted gold shock link
+    tiltGroup.add(
+      makeTubeBetween(
+        new THREE.Vector3(0, 0.72 + yLift, -0.28),
+        new THREE.Vector3(0, 0.56 + yLift, -0.34),
+        0.017 * ts,
+        proGoldHighlightMat
+      ),
+      makeTubeBetween(
+        new THREE.Vector3(0, 0.55 + yLift, 0.12),
+        new THREE.Vector3(0, 0.72 + yLift, 0.2),
+        0.014,
+        carbonMat,
+        false
+      )
+    );
+  }
 
   if (bikeModel.id === 'downhill-pro' || bikeModel.id === 'mtb-enduro') {
     const shockTop = new THREE.Vector3(0, 0.62 + yLift, -0.05);
@@ -286,11 +399,12 @@ export function createBicycleRig(
   // Chainstays & Seatstays
   const rearLeft = new THREE.Vector3(-0.055, axleY, 0.56);
   const rearRight = new THREE.Vector3(0.055, axleY, 0.56);
+  const stayMat = proNeonMagentaMat ?? frameMat;
   tiltGroup.add(
     makeTubeBetween(new THREE.Vector3(-0.03, bbPos.y, bbPos.z), rearLeft, 0.014 * ts, frameMat, false),
     makeTubeBetween(new THREE.Vector3(0.03, bbPos.y, bbPos.z), rearRight, 0.014 * ts, frameMat, false),
-    makeTubeBetween(seatCluster, rearLeft, 0.012 * ts, frameMat, false),
-    makeTubeBetween(seatCluster, rearRight, 0.012 * ts, frameMat, false)
+    makeTubeBetween(seatCluster, rearLeft, 0.012 * ts, stayMat, false),
+    makeTubeBetween(seatCluster, rearRight, 0.012 * ts, stayMat, false)
   );
 
   // Seatpost & Saddle
@@ -323,12 +437,13 @@ export function createBicycleRig(
   const frontWheel = buildWheel(
     wheelRadius,
     wheelOpt.tireThickness,
-    wheelOpt.deepRim,
+    wheelOpt.deepRim || isProNeon || isProGold,
     wheelOpt.spokeCount,
     tireMat,
     alloyMat,
-    carbonMat,
-    alloyMat
+    rimDeepMat,
+    alloyMat,
+    wheelAccentMat
   );
   frontWheel.position.copy(localAxle);
   frontAssembly.add(frontWheel);
@@ -587,17 +702,27 @@ export function createBicycleRig(
   visor.position.set(0, 0.012, -0.075);
   headGroup.add(visor);
 
-  // Articulated 2-Segment Arms + Sculpted Gloves & Hands gripping EXACT handlebar coords
-  for (const side of [-1, 1]) {
+  // Articulated 2-Segment Arms (shoulderPivot -> elbow -> forearmPivot -> hand) for handlebar grip + elbow strikes
+  interface ArmStrikeRig {
+    side: -1 | 1;
+    shoulderPivot: THREE.Group;
+    forearmPivot: THREE.Group;
+  }
+  const armRigs: ArmStrikeRig[] = [];
+
+  for (const side of [-1, 1] as const) {
     // Shoulder socket matched directly to spineGroup shoulderYoke edge (rotated by -leanPitch)
     const shoulder = new THREE.Vector3(
       side * 0.165,
       0.06 + Math.cos(leanPitch) * 0.39,
       -0.02 - Math.sin(leanPitch) * 0.39
     );
+    const shoulderPivot = new THREE.Group();
+    shoulderPivot.position.copy(shoulder);
+    riderTorso.add(shoulderPivot);
+
     const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), jerseyMat);
-    deltoid.position.copy(shoulder);
-    riderTorso.add(deltoid);
+    shoulderPivot.add(deltoid);
 
     // Exact grip position in tiltGroup -> converted into riderTorso space
     const flare = barOpt.id === 'flared-gravel' ? 0.04 * side : 0;
@@ -620,22 +745,32 @@ export function createBicycleRig(
       .multiplyScalar(0.5)
       .add(new THREE.Vector3(side * 0.04, -0.075, 0.075));
 
-    const sleeveEnd = new THREE.Vector3().lerpVectors(shoulder, elbow, 0.62);
-    riderTorso.add(makeTaperedSegment(shoulder, sleeveEnd, 0.048, 0.04, jerseyMat));
-    riderTorso.add(makeTaperedSegment(sleeveEnd, elbow, 0.039, 0.035, skinMat));
+    const relElbow = elbow.clone().sub(shoulder);
+    const relSleeveEnd = new THREE.Vector3().lerpVectors(new THREE.Vector3(0, 0, 0), relElbow, 0.62);
+    shoulderPivot.add(
+      makeTaperedSegment(new THREE.Vector3(0, 0, 0), relSleeveEnd, 0.048, 0.04, jerseyMat),
+      makeTaperedSegment(relSleeveEnd, relElbow, 0.039, 0.035, skinMat)
+    );
 
     const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), skinMat);
-    elbowJoint.position.copy(elbow);
-    riderTorso.add(elbowJoint);
+    elbowJoint.position.copy(relElbow);
+    shoulderPivot.add(elbowJoint);
 
-    riderTorso.add(makeTaperedSegment(elbow, wrist, 0.035, 0.027, skinMat));
+    const forearmPivot = new THREE.Group();
+    forearmPivot.position.copy(relElbow);
+    shoulderPivot.add(forearmPivot);
+
+    const relWrist = wrist.clone().sub(elbow);
+    forearmPivot.add(
+      makeTaperedSegment(new THREE.Vector3(0, 0, 0), relWrist, 0.035, 0.027, skinMat)
+    );
 
     // Sculpted Glove + Hand + Fingers + Thumb wrapped onto handlebar grip
     const handGroup = new THREE.Group();
     handGroup.position.set(
-      gripLocalX,
-      headTop.y + gripLocalY - torsoBaseY,
-      headTop.z + gripLocalZ - torsoBaseZ
+      gripLocalX - elbow.x,
+      headTop.y + gripLocalY - torsoBaseY - elbow.y,
+      headTop.z + gripLocalZ - torsoBaseZ - elbow.z
     );
 
     const glovePalm = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.04, 0.062), jerseyAccentMat);
@@ -650,7 +785,9 @@ export function createBicycleRig(
     thumb.rotation.y = side * 0.35;
 
     handGroup.add(glovePalm, fingers, thumb);
-    riderTorso.add(handGroup);
+    forearmPivot.add(handGroup);
+
+    armRigs.push({ side, shoulderPivot, forearmPivot });
   }
 
   // ===========================================================================
@@ -797,6 +934,8 @@ export function createBicycleRig(
       driftYaw = 0,
       sprintFactor,
       isNightOrSunset,
+      elbowStrikeSide = 0,
+      elbowStrikeProgress = 0,
     }) => {
       frontWheel.rotation.x = -wheelSpinAngle;
       rearWheel.rotation.x = -wheelSpinAngle;
@@ -814,9 +953,28 @@ export function createBicycleRig(
       solveLegIK(rightLeg.thighGroup, rightLeg.shinGroup, rPedalY + 0.04, rPedalZ);
 
       // Keep hands anchored cleanly on bars while body subtly leans & bobs
+      const jab =
+        elbowStrikeSide !== 0 && elbowStrikeProgress > 0
+          ? Math.sin(Math.min(1, Math.max(0, elbowStrikeProgress)) * Math.PI)
+          : 0;
       const bob = Math.abs(Math.sin(crankAngle)) * 0.008;
       riderTorso.position.y = torsoBaseY + bob;
       spineGroup.rotation.x = -leanPitch - sprintFactor * 0.1;
+      spineGroup.rotation.z = -elbowStrikeSide * jab * 0.22;
+
+      for (const arm of armRigs) {
+        if (arm.side === elbowStrikeSide && jab > 0.001) {
+          arm.shoulderPivot.rotation.set(
+            jab * 0.26,
+            -arm.side * jab * 0.38,
+            arm.side * jab * 0.92
+          );
+          arm.forearmPivot.rotation.set(0, arm.side * jab * 0.45, -arm.side * jab * 0.68);
+        } else {
+          arm.shoulderPivot.rotation.set(0, 0, 0);
+          arm.forearmPivot.rotation.set(0, 0, 0);
+        }
+      }
 
       headlight.intensity = isNightOrSunset ? 4.2 : 0;
       headlightBeam.visible = isNightOrSunset;

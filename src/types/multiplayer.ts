@@ -17,26 +17,26 @@ export const PHASE_OPTIONS: {
   {
     size: 3,
     label: 'Fase 3 Jugadores',
-    winnersLabel: '1 ganador · 1º: 10,000',
-    prizes: [10000],
+    winnersLabel: '1 ganador · 1º: 3,000',
+    prizes: [3000],
   },
   {
     size: 6,
     label: 'Fase 6 Jugadores',
-    winnersLabel: '3 ganadores · 10k / 7k / 4k',
-    prizes: [10000, 7000, 4000],
+    winnersLabel: '1 ganador · 1º: 5,000',
+    prizes: [5000],
   },
   {
     size: 9,
     label: 'Fase 9 Jugadores',
-    winnersLabel: '3 ganadores · 10k / 7k / 4k',
-    prizes: [10000, 7000, 4000],
+    winnersLabel: '1 ganador · 1º: 8,000',
+    prizes: [8000],
   },
   {
     size: 12,
     label: 'Fase 12 Jugadores',
-    winnersLabel: '3 ganadores · 10k / 7k / 4k',
-    prizes: [10000, 7000, 4000],
+    winnersLabel: '1 ganador · 1º: 11,000',
+    prizes: [11000],
   },
 ];
 
@@ -68,10 +68,19 @@ export const TEAM_CONFIG: Record<
 };
 
 export function getPrizeForPlacement(phaseSize: PhaseSize, finishOrder: number): number {
-  if (finishOrder === 1) return 10000;
-  if (phaseSize > 3 && finishOrder === 2) return 7000;
-  if (phaseSize > 3 && finishOrder === 3) return 4000;
-  return 0;
+  if (finishOrder !== 1) return 0;
+  switch (phaseSize) {
+    case 3:
+      return 3000;
+    case 6:
+      return 5000;
+    case 9:
+      return 8000;
+    case 12:
+      return 11000;
+    default:
+      return 0;
+  }
 }
 
 export const ADMIN_VALIDATOR_EMAIL = 'cristhiangriman001@gmail.com';
@@ -93,35 +102,35 @@ export interface CoinShopPackage {
 }
 
 export const COIN_SHOP_PACKAGES: CoinShopPackage[] = [
-  { id: 'pack-starter', coins: 2500, priceUsd: '$1.99', priceUsdValue: 1.99 },
+  { id: 'pack-starter', coins: 2500, priceUsd: '$0.50', priceUsdValue: 0.5 },
   {
     id: 'pack-popular',
     coins: 7500,
-    priceUsd: '$4.99',
-    priceUsdValue: 4.99,
+    priceUsd: '$1.25',
+    priceUsdValue: 1.25,
     badge: 'Popular',
-    bonusLabel: '+15% extra',
+    bonusLabel: '+20% extra',
   },
   {
     id: 'pack-pro',
     coins: 18000,
-    priceUsd: '$9.99',
-    priceUsdValue: 9.99,
-    bonusLabel: '+25% extra',
+    priceUsd: '$2.50',
+    priceUsdValue: 2.5,
+    bonusLabel: '+30% extra',
   },
   {
     id: 'pack-elite',
     coins: 45000,
-    priceUsd: '$19.99',
-    priceUsdValue: 19.99,
+    priceUsd: '$5.00',
+    priceUsdValue: 5.0,
     badge: 'Mejor Valor',
-    bonusLabel: '+40% extra',
+    bonusLabel: '+45% extra',
   },
   {
     id: 'pack-legend',
     coins: 120000,
-    priceUsd: '$49.99',
-    priceUsdValue: 49.99,
+    priceUsd: '$12.50',
+    priceUsdValue: 12.5,
     bonusLabel: 'Máximo ahorro',
   },
 ];
@@ -208,6 +217,7 @@ export interface MatchPlayerDoc {
   pitchAngle: number;
   speed: number;
   checkpointIndex: number;
+  elbowDir?: -1 | 0 | 1;
   finished: boolean;
   finishOrder: number;
   finishTimeSeconds: number;

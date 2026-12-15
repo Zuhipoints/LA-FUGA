@@ -90,51 +90,51 @@ function makeBuilding(
 export function buildFelipeAcostaWorld(): CityWorldData {
   const elevation = decodeDemElevation();
 
-  // Exact 3.4+ km 5-Terrace Cycling Circuit (clean non-overlapping switchbacks + leveled hillside terraces)
+  // Exact 3.4+ km 5-Terrace Cycling Circuit (Top-to-Bottom downhill route: Upper Ridge -> 5 Terraces -> North Valley -> Meta Salida)
   const circuitLoop: Point2D[] = [
-    { x: -335, z: -120 }, // 0: Start / Meta Redoma La Fuga
-    { x: -348, z: -168 },
-    { x: -362, z: -218 },
-    { x: -355, z: -248 }, // North-West spur peak
-    { x: -330, z: -250 },
-    { x: -308, z: -218 },
-    { x: -282, z: -182 }, // Drop onto Terrace 1 (Lower-North)
-    { x: -175, z: -168 },
-    { x: -55, z: -158 },
-    { x: 65, z: -138 },
-    { x: 155, z: -162 },
-    { x: 218, z: -182 }, // East turnaround 1
-    { x: 230, z: -168 },
-    { x: 180, z: -138 }, // Return West on Terrace 2
-    { x: 95, z: -120 },
-    { x: -12, z: -136 },
-    { x: -145, z: -146 },
-    { x: -275, z: -150 },
-    { x: -315, z: -138 }, // West switchback 2
-    { x: -275, z: -124 }, // Head East on Terrace 3
-    { x: -145, z: -116 },
-    { x: 0, z: -108 },
-    { x: 95, z: -92 },
-    { x: 175, z: -116 },
-    { x: 202, z: -112 }, // East turnaround 2
-    { x: 148, z: -86 }, // Return West on Terrace 4
-    { x: 70, z: -66 },
-    { x: -20, z: -82 },
-    { x: -150, z: -92 },
-    { x: -275, z: -104 },
-    { x: -310, z: -100 }, // West switchback 3
-    { x: -255, z: -82 }, // Head East on Terrace 5 (Mirador bench)
-    { x: -125, z: -70 },
-    { x: 0, z: -56 },
-    { x: 86, z: -44 },
-    { x: 152, z: -74 },
-    { x: 174, z: -62 }, // East turnaround 3 (Comuna / Terraza D approach)
-    { x: 105, z: -24 }, // Return along Upper Mirador / Urbanismo Ridge (clear of Redoma Comuna)
-    { x: 25, z: -38 },
-    { x: -105, z: -52 },
+    { x: -316, z: -72 }, // 0: INICIO · Upper Ridge (1211m - Top start straight)
     { x: -235, z: -60 },
-    { x: -316, z: -72 },
-    { x: -335, z: -120 }, // Finish at Redoma La Fuga from south ridge
+    { x: -105, z: -52 },
+    { x: 25, z: -38 },
+    { x: 105, z: -24 }, // 4: Upper Mirador / Urbanismo Ridge (clear of Redoma Comuna)
+    { x: 174, z: -62 }, // 5: East turnaround 3 (Comuna / Terraza D approach)
+    { x: 152, z: -74 },
+    { x: 86, z: -44 },
+    { x: 0, z: -56 },
+    { x: -125, z: -70 }, // 9: Terrace 5 (Mirador bench)
+    { x: -255, z: -82 },
+    { x: -310, z: -100 }, // 11: West switchback 3
+    { x: -275, z: -104 },
+    { x: -150, z: -92 }, // 13: Terrace 4
+    { x: -20, z: -82 },
+    { x: 70, z: -66 },
+    { x: 148, z: -86 },
+    { x: 202, z: -112 }, // 17: East turnaround 2
+    { x: 175, z: -116 },
+    { x: 95, z: -92 },
+    { x: 0, z: -108 },
+    { x: -145, z: -116 }, // 21: Terrace 3
+    { x: -275, z: -124 },
+    { x: -315, z: -138 }, // 23: West switchback 2
+    { x: -275, z: -150 },
+    { x: -145, z: -146 }, // 25: Terrace 2
+    { x: -12, z: -136 },
+    { x: 95, z: -120 },
+    { x: 180, z: -138 },
+    { x: 230, z: -168 }, // 29: East turnaround 1
+    { x: 218, z: -182 },
+    { x: 155, z: -162 },
+    { x: 65, z: -138 },
+    { x: -55, z: -158 },
+    { x: -175, z: -168 }, // 34: Terrace 1 (Lower-North)
+    { x: -282, z: -182 },
+    { x: -308, z: -218 },
+    { x: -330, z: -250 }, // 37: North Valley bottom (1136m)
+    { x: -355, z: -248 }, // 38: North-West spur peak
+    { x: -362, z: -218 },
+    { x: -348, z: -168 },
+    { x: -335, z: -120 }, // 41: Redoma La Fuga (Meta Salida zone)
+    { x: -316, z: -72 }, // 42: Close loop back to top ridge
   ];
 
   const roads: CityRoad[] = [
@@ -292,29 +292,21 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     makeBuilding('fa-west-1', makeRotatedRect(-425, 22, 58, 14, 12), 11, '#dfd6c7'),
   ];
 
-  // 10 sequential checkpoints along all 5 terraces + hairpins + Mirador -> Meta Final
-  const cpIndices = [3, 8, 12, 16, 20, 24, 28, 32, 36, 41];
-  const cpLabels = [
-    'Curva Norte 1150m',
-    'Terraza 1 · Bajada',
-    'Horquilla Este 1',
-    'Terraza 2 · Tramo Oeste',
-    'Terraza 3 · Centro',
-    'Horquilla Este 2',
-    'Terraza 4 · Subida',
-    'Terraza 5 · Mirador',
-    'Redoma Comuna Acosta',
-    'Línea Final · Meta',
+  // 10 sequential checkpoints descending from Upper Ridge (1215m) through Terraces 5 -> 1 -> Meta Salida
+  const checkpoints: CheckpointNode[] = [
+    { id: 1, x: circuitLoop[4].x, z: circuitLoop[4].z, label: 'Cresta Mirador Alta' },
+    { id: 2, x: circuitLoop[9].x, z: circuitLoop[9].z, label: 'Terraza 5 · Descenso' },
+    { id: 3, x: circuitLoop[13].x, z: circuitLoop[13].z, label: 'Terraza 4 · Tramo Medio' },
+    { id: 4, x: circuitLoop[17].x, z: circuitLoop[17].z, label: 'Horquilla Este Alta' },
+    { id: 5, x: circuitLoop[21].x, z: circuitLoop[21].z, label: 'Terraza 3 · Centro' },
+    { id: 6, x: circuitLoop[25].x, z: circuitLoop[25].z, label: 'Terraza 2 · Bajada Rápida' },
+    { id: 7, x: circuitLoop[29].x, z: circuitLoop[29].z, label: 'Horquilla Este Baja' },
+    { id: 8, x: circuitLoop[34].x, z: circuitLoop[34].z, label: 'Terraza 1 · Valle Norte' },
+    { id: 9, x: circuitLoop[38].x, z: circuitLoop[38].z, label: 'Curva Norte 1140m' },
+    { id: 10, x: -338.6, z: -133.5, label: 'Meta · Salida' },
   ];
 
-  const checkpoints: CheckpointNode[] = cpIndices.map((idx, i) => ({
-    id: i + 1,
-    x: circuitLoop[idx].x,
-    z: circuitLoop[idx].z,
-    label: cpLabels[i],
-  }));
-
-  // Initial spawn at La Fuga / Redoma Oeste facing north into the circuit start!
+  // Initial spawn at Upper Ridge (top) heading East down through the 5 terraces!
   const start = circuitLoop[0];
   const next = circuitLoop[1];
   const startHeading = Math.atan2(-(next.x - start.x), -(next.z - start.z));

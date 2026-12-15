@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  TrendingUp,
   X,
   XCircle,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface CoinShopModalProps {
   isAdmin: boolean;
   userRequests: PagoMovilRequestDoc[];
   adminPendingRequests: PagoMovilRequestDoc[];
+  adminApprovedRequests: PagoMovilRequestDoc[];
   busy: boolean;
   errorMsg: string | null;
   onClose: () => void;
@@ -60,6 +62,7 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
   isAdmin,
   userRequests,
   adminPendingRequests,
+  adminApprovedRequests,
   busy,
   errorMsg,
   onClose,
@@ -116,6 +119,23 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
     if (!selectedPkg || !bcvInfo) return null;
     return computeBsAmount(selectedPkg.priceUsdValue, bcvInfo.rate);
   }, [selectedPkg, bcvInfo]);
+
+  const adminInvestmentTotals = useMemo(() => {
+    let totalBs = 0;
+    let totalUsd = 0;
+    let totalCoins = 0;
+    for (const r of adminApprovedRequests) {
+      totalBs += Number(r.paidBs) || 0;
+      totalUsd += Number(r.usdAmount) || 0;
+      totalCoins += Number(r.coins) || 0;
+    }
+    return {
+      count: adminApprovedRequests.length,
+      totalBs,
+      totalUsd,
+      totalCoins,
+    };
+  }, [adminApprovedRequests]);
 
   if (!open) return null;
 
@@ -387,6 +407,38 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
 
           {effectiveTab === 'admin' ? (
             <div className="space-y-3">
+              {/* Total Player Investment Counter (Bs. & USD) */}
+              <div className="bg-slate-950/90 border border-emerald-400/35 rounded-xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                    <TrendingUp className="w-4 h-4 shrink-0" />
+                    <span>Inversión Total en la Tienda (Aprobados)</span>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                    {adminInvestmentTotals.count} compras ·{' '}
+                    {adminInvestmentTotals.totalCoins.toLocaleString()} monedas
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 tabular-nums">
+                  <div className="bg-slate-900 border border-white/10 rounded-lg p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                      Total Invertido en Bolívares
+                    </div>
+                    <div className="text-base sm:text-lg font-extrabold font-mono text-emerald-300 mt-0.5">
+                      {formatBs(adminInvestmentTotals.totalBs)} Bs.
+                    </div>
+                  </div>
+                  <div className="bg-slate-900 border border-white/10 rounded-lg p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                      Valor Total en Dólares
+                    </div>
+                    <div className="text-base sm:text-lg font-extrabold font-mono text-amber-300 mt-0.5">
+                      ${adminInvestmentTotals.totalUsd.toFixed(2)} USD
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between text-xs text-slate-300">
                 <span className="font-semibold">Solicitudes PagoMóvil pendientes de validar</span>
                 <span className="text-slate-400 tabular-nums">

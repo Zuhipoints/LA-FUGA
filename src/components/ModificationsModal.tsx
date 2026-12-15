@@ -169,6 +169,7 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
               focusZone={focusZone}
               onFocusZoneChange={setFocusZone}
               hasUnownedPreview={hasUnownedPreview}
+              comingSoon={Boolean(selectedBike.comingSoon)}
               previewSummary={`${selectedRider.name} · ${selectedBike.name} (${selectedPaint.name})`}
             />
           </div>
@@ -407,8 +408,9 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
             <div className="space-y-2.5">
               <div className="text-xs text-slate-400">Tienda de Bicicletas</div>
               {BIKE_MODELS.map((model) => {
-                const unlocked = unlockedBikes.includes(model.id);
-                const equipped = equippedLoadout.bikeModelId === model.id;
+                const isComingSoon = Boolean(model.comingSoon);
+                const unlocked = !isComingSoon && unlockedBikes.includes(model.id);
+                const equipped = !isComingSoon && equippedLoadout.bikeModelId === model.id;
                 const previewing = previewLoadout.bikeModelId === model.id;
                 const nextLoadout: PlayerLoadout = {
                   ...equippedLoadout,
@@ -436,13 +438,17 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                         handlebarId: model.defaultHandlebar,
                         forkId: model.defaultFork,
                       });
-                      if (unlocked) onEquipLoadout(nextLoadout);
+                      if (unlocked && !isComingSoon) onEquipLoadout(nextLoadout);
                     }}
                     className={`cursor-pointer p-3 rounded-xl border transition-colors space-y-1 ${
                       equipped
                         ? 'bg-amber-500/15 border-amber-400/70'
                         : previewing
-                        ? 'bg-slate-800/90 border-sky-400/60'
+                        ? isComingSoon
+                          ? 'bg-slate-800/95 border-cyan-400/70'
+                          : 'bg-slate-800/90 border-sky-400/60'
+                        : isComingSoon
+                        ? 'bg-slate-950/90 border-amber-400/35 hover:border-amber-300/60'
                         : 'bg-slate-950/70 border-white/10 hover:border-white/25'
                     }`}
                   >
@@ -451,13 +457,34 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                         <span className="text-sm font-semibold text-white truncate">
                           {model.name}
                         </span>
+                        {model.proLabel && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                              model.id === 'pro-neon'
+                                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
+                                : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                            }`}
+                          >
+                            {model.proLabel}
+                          </span>
+                        )}
                         {!unlocked && previewing && (
                           <span className="text-[10px] text-sky-300 font-semibold shrink-0">
                             Vista previa
                           </span>
                         )}
                       </div>
-                      {unlocked ? (
+                      {isComingSoon ? (
+                        <button
+                          type="button"
+                          disabled
+                          onClick={(e) => e.stopPropagation()}
+                          className="px-2.5 py-1 bg-slate-800 border border-amber-400/40 text-amber-300 font-bold text-[11px] rounded-lg shrink-0 flex items-center gap-1 cursor-not-allowed opacity-90"
+                        >
+                          <Lock className="w-3 h-3" />
+                          Próximamente
+                        </button>
+                      ) : unlocked ? (
                         <span className="text-xs font-semibold text-emerald-400 shrink-0 flex items-center gap-1">
                           {equipped ? (
                             <>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, CheckCircle2, Coins, Copy, ExternalLink, Hash, LogOut, Users } from 'lucide-react';
 import {
+  getPrizeForPlacement,
   MULTIPLAYER_ENTRY_COST,
   PHASE_OPTIONS,
   TEAM_CONFIG,
@@ -168,9 +169,11 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
           </div>
 
           <div className="text-[11px] text-slate-400 border-t border-white/10 pt-1.5">
-            {activeMatch.phaseSize === 3
-              ? 'Premio único: 1º Lugar 10,000 monedas · Inscripción: 1,000 monedas'
-              : 'Premios: 1º 10,000 · 2º 7,000 · 3º 4,000 monedas · Inscripción: 1,000'}
+            Premio único (1º Lugar):{' '}
+            <strong className="text-emerald-300">
+              {getPrizeForPlacement(activeMatch.phaseSize, 1).toLocaleString()} monedas
+            </strong>{' '}
+            · Inscripción: 1,000 monedas
           </div>
         </div>
 

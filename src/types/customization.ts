@@ -1,4 +1,10 @@
-export type BikeModelId = 'mtb-enduro' | 'ruta-aero' | 'gravel-terrazas' | 'downhill-pro';
+export type BikeModelId =
+  | 'mtb-enduro'
+  | 'ruta-aero'
+  | 'gravel-terrazas'
+  | 'downhill-pro'
+  | 'pro-neon'
+  | 'pro-dorada';
 export type WheelTypeId = 'knobby-mtb' | 'gravel-mix' | 'aero-carbon' | 'slick-road';
 export type HandlebarTypeId = 'flat-trail' | 'drop-race' | 'riser-bmx' | 'flared-gravel';
 export type ForkTypeId = 'rigid-carbon' | 'xc-120' | 'double-crown';
@@ -29,6 +35,8 @@ export interface BikeModelPreset {
   tubeScale: number;
   speedBonus: number;
   climbBonus: number;
+  comingSoon?: boolean;
+  proLabel?: string;
 }
 
 export interface PaintFinish {
@@ -179,6 +187,38 @@ export const BIKE_MODELS: BikeModelPreset[] = [
     tubeScale: 1.22,
     speedBonus: 1.04,
     climbBonus: 0.92,
+  },
+  {
+    id: 'pro-neon',
+    name: 'Apex PRO Neón',
+    summary:
+      'Skin PRO edición limitada: cuadro aerodinámico carbono con luces neón cian/magenta y aros iluminados',
+    priceCoins: 25000,
+    defaultWheel: 'aero-carbon',
+    defaultHandlebar: 'drop-race',
+    defaultFork: 'rigid-carbon',
+    tireRadius: 0.36,
+    tubeScale: 1.08,
+    speedBonus: 1.18,
+    climbBonus: 1.12,
+    comingSoon: true,
+    proLabel: 'SKIN PRO NEÓN',
+  },
+  {
+    id: 'pro-dorada',
+    name: 'Sovereign PRO Dorada 24K',
+    summary:
+      'Skin PRO edición de lujo: chasis oro cepillado 24K, transmisión dorada y detalles carbono obsidiana',
+    priceCoins: 35000,
+    defaultWheel: 'aero-carbon',
+    defaultHandlebar: 'drop-race',
+    defaultFork: 'double-crown',
+    tireRadius: 0.37,
+    tubeScale: 1.14,
+    speedBonus: 1.2,
+    climbBonus: 1.14,
+    comingSoon: true,
+    proLabel: 'SKIN PRO DORADA',
   },
 ];
 

@@ -12,6 +12,7 @@ interface LoadoutPreview3DProps {
   focusZone: PreviewFocusZone;
   onFocusZoneChange: (zone: PreviewFocusZone) => void;
   hasUnownedPreview: boolean;
+  comingSoon?: boolean;
   previewSummary: string;
 }
 
@@ -48,6 +49,7 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
   focusZone,
   onFocusZoneChange,
   hasUnownedPreview,
+  comingSoon = false,
   previewSummary,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -270,12 +272,18 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
       <div className="absolute top-2.5 inset-x-2.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
         <span
           className={`px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide uppercase border ${
-            hasUnownedPreview
+            comingSoon
+              ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+              : hasUnownedPreview
               ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
               : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
           }`}
         >
-          {hasUnownedPreview ? 'Vista previa · Sin comprar' : 'Vista previa · Equipado'}
+          {comingSoon
+            ? 'Edición PRO · Próximamente'
+            : hasUnownedPreview
+            ? 'Vista previa · Sin comprar'
+            : 'Vista previa · Equipado'}
         </span>
 
         <button

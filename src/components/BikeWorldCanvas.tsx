@@ -13,8 +13,12 @@ import { buildCityScene, type BuiltCityScene } from '../three/citySceneBuilder';
 import { createRealisticSkyDome, type SkyDomeHandle } from '../three/skyDome';
 import { createBicycleRig, type BicycleRig } from '../three/bicycleModel';
 import {
+  applyOpponentElbowHit,
   createInitialBikeState,
+  ELBOW_STRIKE_COOLDOWN,
+  ELBOW_STRIKE_DURATION,
   stepBikePhysics,
+  triggerElbowStrike,
   type BikeInputState,
   type BikePerformanceMods,
   type BikePhysicsState,
@@ -44,7 +48,12 @@ interface BikeWorldCanvasProps {
   showRiderInMenu: boolean;
   audioEngine: BikeAudioEngine;
   virtualInputRef: React.MutableRefObject<Partial<BikeInputState>>;
-  gearCommandRef: React.MutableRefObject<{ delta: number; resetTrigger: number; recoverTrigger: number }>;
+  gearCommandRef: React.MutableRefObject<{
+    delta: number;
+    resetTrigger: number;
+    recoverTrigger: number;
+    elbowDir: -1 | 0 | 1;
+  }>;
   remotePlayers?: MatchPlayerDoc[];
   localSlotIndex?: number;
   matchId?: string | null;
@@ -58,6 +67,7 @@ interface BikeWorldCanvasProps {
     pitchAngle: number;
     speed: number;
     checkpointIndex: number;
+    elbowDir?: -1 | 0 | 1;
   }) => void;
   onCircuitFinished?: (snapshot: {
     x: number;
@@ -91,6 +101,9 @@ interface RemoteRigEntry {
   curPitch: number;
   wheelSpin: number;
   crankAngle: number;
+  elbowSide: -1 | 0 | 1;
+  elbowTimer: number;
+  lastSyncedElbowDir: -1 | 0 | 1;
 }
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {
@@ -484,6 +497,10 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           onToggleDockRef.current();
         } else if (code === 'KeyR') {
           gearCommandRef.current.recoverTrigger += 1;
+        } else if (code === 'KeyZ') {
+          gearCommandRef.current.elbowDir = -1;
+        } else if (code === 'KeyX') {
+          gearCommandRef.current.elbowDir = 1;
         }
       }
       keysDown.add(code);
@@ -572,9 +589,50 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         }
       }
 
-      const vIn = virtualInputRef.current;
       const menuOpen = isMenuActiveRef.current;
       const countdownLock = countdownActiveRef.current;
+
+      if (gearCommandRef.current.elbowDir !== 0) {
+        const reqSide = gearCommandRef.current.elbowDir;
+        gearCommandRef.current.elbowDir = 0;
+        if (!menuOpen && !countdownLock && (reqSide === -1 || reqSide === 1)) {
+          if (triggerElbowStrike(st, reqSide)) {
+            audioEngine.playElbowSwing();
+            // Immediate feedback if an opponent is within lateral elbow reach
+            const rx = Math.cos(st.heading);
+            const rz = -Math.sin(st.heading);
+            const fx = -Math.sin(st.heading);
+            const fz = -Math.cos(st.heading);
+            for (const rp of remotePlayersRef.current) {
+              if (rp.abandoned || rp.finished) continue;
+              const dx = rp.x - st.x;
+              const dz = rp.z - st.z;
+              const dist = Math.hypot(dx, dz);
+              const lateral = dx * rx + dz * rz;
+              const longitudinal = dx * fx + dz * fz;
+              if (dist < 2.65 && Math.abs(longitudinal) < 1.9 && lateral * reqSide > -0.35) {
+                audioEngine.playElbowImpact();
+                break;
+              }
+            }
+            if (matchIdRef.current && !st.circuitFinished) {
+              lastNetEmit = elapsed;
+              onLivePositionSyncRef.current?.({
+                x: st.x,
+                y: st.y,
+                z: st.z,
+                heading: st.heading,
+                pitchAngle: st.pitchAngle,
+                speed: st.speed,
+                checkpointIndex: st.currentCheckpointIndex,
+                elbowDir: st.elbowSide,
+              });
+            }
+          }
+        }
+      }
+
+      const vIn = virtualInputRef.current;
       const input: BikeInputState =
         menuOpen || countdownLock || st.circuitFinished
           ? {
@@ -695,6 +753,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             pitchAngle: st.pitchAngle,
             speed: st.speed,
             checkpointIndex: st.currentCheckpointIndex,
+            elbowDir: st.elbowSide,
           });
         }
 
@@ -752,6 +811,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         driftYaw: st.driftYaw,
         sprintFactor: !menuOpen && input.sprint && input.forward && st.stamina > 3 ? 1 : 0,
         isNightOrSunset: timeOfDayRef.current !== 'morning',
+        elbowStrikeSide: st.elbowSide,
+        elbowStrikeProgress:
+          st.elbowTimer > 0 ? 1 - st.elbowTimer / ELBOW_STRIKE_DURATION : 0,
       });
 
       const nextCp = currentCity.checkpoints[st.currentCheckpointIndex];
@@ -836,6 +898,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             curPitch: rp.pitchAngle,
             wheelSpin: 0,
             crankAngle: 0,
+            elbowSide: 0,
+            elbowTimer: 0,
+            lastSyncedElbowDir: rp.elbowDir ?? 0,
           };
           refs.remoteRigs.set(rp.uid, entry);
         } else {
@@ -845,6 +910,64 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           entry.targetHeading = rp.heading;
           entry.targetPitch = rp.pitchAngle;
           entry.targetSpeed = rp.speed;
+        }
+
+        const rpElbowDir: -1 | 0 | 1 = rp.elbowDir === -1 || rp.elbowDir === 1 ? rp.elbowDir : 0;
+        if (rpElbowDir !== 0 && rpElbowDir !== entry.lastSyncedElbowDir) {
+          entry.elbowSide = rpElbowDir;
+          entry.elbowTimer = ELBOW_STRIKE_DURATION;
+          audioEngine.playElbowSwing();
+
+          // Check if local rider is within lateral elbow reach of this opponent
+          if (!countdownLock && !st.circuitFinished) {
+            const dx = st.x - entry.curX;
+            const dz = st.z - entry.curZ;
+            const dist = Math.hypot(dx, dz);
+            const rx = Math.cos(entry.curHeading);
+            const rz = -Math.sin(entry.curHeading);
+            const fx = -Math.sin(entry.curHeading);
+            const fz = -Math.cos(entry.curHeading);
+            const lateral = dx * rx + dz * rz;
+            const longitudinal = dx * fx + dz * fz;
+            if (dist < 2.65 && Math.abs(longitudinal) < 1.9 && lateral * rpElbowDir > -0.35) {
+              const hitResult = applyOpponentElbowHit(
+                st,
+                entry.curX,
+                entry.curZ,
+                entry.targetSpeed,
+                rpElbowDir
+              );
+              if (hitResult === 'crashed') {
+                audioEngine.playCrash();
+                for (let k = 0; k < 12; k++) {
+                  const p = refs.dustParticles[refs.dustCursor];
+                  refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
+                  const ang = (k / 12) * Math.PI * 2 + Math.random() * 0.4;
+                  const spd = 1.6 + Math.random() * 2.5;
+                  p.active = true;
+                  p.x = st.x + Math.cos(ang) * 0.35;
+                  p.y = st.y + 0.22;
+                  p.z = st.z + Math.sin(ang) * 0.35;
+                  p.vx = Math.cos(ang) * spd;
+                  p.vy = 1.4 + Math.random() * 1.6;
+                  p.vz = Math.sin(ang) * spd;
+                  p.age = 0;
+                  p.life = 0.55 + Math.random() * 0.3;
+                  p.baseScale = 1.1 + Math.random() * 0.8;
+                }
+              } else if (hitResult === 'slowed') {
+                audioEngine.playElbowImpact();
+              }
+            }
+          }
+        }
+        entry.lastSyncedElbowDir = rpElbowDir;
+
+        if (entry.elbowTimer > 0) {
+          entry.elbowTimer = Math.max(0, entry.elbowTimer - dt);
+          if (entry.elbowTimer <= 0) {
+            entry.elbowSide = 0;
+          }
         }
 
         entry.curX = THREE.MathUtils.damp(entry.curX, entry.targetX, 9, dt);
@@ -868,6 +991,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           leanAngle: 0,
           sprintFactor: entry.targetSpeed > 15 ? 0.8 : 0,
           isNightOrSunset: timeOfDayRef.current !== 'morning',
+          elbowStrikeSide: entry.elbowSide,
+          elbowStrikeProgress:
+            entry.elbowTimer > 0 ? 1 - entry.elbowTimer / ELBOW_STRIKE_DURATION : 0,
         });
       }
 
@@ -1077,6 +1203,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           driftIntensity: st.driftIntensity,
           crashed: st.crashTimer > 0,
           crashReason: st.crashReason,
+          elbowSide: st.elbowSide,
+          elbowCooldownRatio: Math.min(1, st.elbowCooldown / ELBOW_STRIKE_COOLDOWN),
         });
       }
 
