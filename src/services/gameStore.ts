@@ -30,16 +30,21 @@ import {
 import { BIKE_MODELS, DEFAULT_LOADOUT, type PlayerLoadout } from '../types/customization';
 import {
   COIN_SHOP_PACKAGES,
+  DAILY_STREAK_COOLDOWN_MS,
+  DAILY_STREAK_RESET_WINDOW_MS,
+  DAILY_STREAK_REWARDS,
   getPrizeForPlacement,
   INITIAL_USER_COINS,
   MULTIPLAYER_ENTRY_COST,
   PAGOMOVIL_RECIPIENT,
+  type DailyStreakDayReward,
   type LeaderboardEntryDoc,
   type MatchPlayerDoc,
   type MatchRoomDoc,
   type PagoMovilRequestDoc,
   type PhaseSize,
   type TeamId,
+  type UnlockedSkinPartKey,
   type UserProfileDoc,
 } from '../types/multiplayer';
 import type { CityWorldData } from '../types/city';
@@ -179,6 +184,8 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
       unlockedHandlebars: [DEFAULT_LOADOUT.handlebarId],
       unlockedForks: [DEFAULT_LOADOUT.forkId],
       unlockedPaints: [DEFAULT_LOADOUT.paintId],
+      unlockedSkinParts: [] as UnlockedSkinPartKey[],
+      streakCount: 0,
       loadout: { ...DEFAULT_LOADOUT },
       activeMatchId: '',
       racesPlayed: 0,
@@ -193,6 +200,175 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
     return (createdSnap.data() ?? initialDoc) as UserProfileDoc;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export interface DailyStreakStatus {
+  currentStreak: number;
+  nextDay: number;
+  canClaimNow: boolean;
+  wasResetByExpiry: boolean;
+  msUntilNextClaim: number;
+  msUntilReset: number;
+  nextReward: DailyStreakDayReward;
+  unlockedSkinParts: UnlockedSkinPartKey[];
+}
+
+export interface DailyStreakClaimResult {
+  claimedDay: number;
+  coinsAwarded: number;
+  unlockedPart: UnlockedSkinPartKey | null;
+  unlockedPartLabel?: string;
+  wasReset: boolean;
+}
+
+export function extractFirestoreTimeMs(value: unknown): number | null {
+  if (!value) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object') {
+    const maybeTs = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof maybeTs.toMillis === 'function') {
+      return maybeTs.toMillis();
+    }
+    if (typeof maybeTs.seconds === 'number') {
+      return maybeTs.seconds * 1000 + Math.floor((maybeTs.nanoseconds ?? 0) / 1e6);
+    }
+  }
+  return null;
+}
+
+export function computeDailyStreakStatus(
+  profile: UserProfileDoc | null,
+  nowMs = Date.now()
+): DailyStreakStatus {
+  const savedStreak = Math.max(0, Math.min(7, Number(profile?.streakCount ?? 0)));
+  const lastMs = extractFirestoreTimeMs(profile?.lastStreakClaimAt);
+  const unlockedSkinParts: UnlockedSkinPartKey[] = Array.isArray(profile?.unlockedSkinParts)
+    ? profile.unlockedSkinParts
+    : [];
+
+  if (!lastMs) {
+    return {
+      currentStreak: 0,
+      nextDay: 1,
+      canClaimNow: true,
+      wasResetByExpiry: false,
+      msUntilNextClaim: 0,
+      msUntilReset: 0,
+      nextReward: DAILY_STREAK_REWARDS[0],
+      unlockedSkinParts,
+    };
+  }
+
+  const elapsed = Math.max(0, nowMs - lastMs);
+  const cycleNextDay = savedStreak >= 1 && savedStreak < 7 ? savedStreak + 1 : 1;
+
+  if (elapsed < DAILY_STREAK_COOLDOWN_MS) {
+    return {
+      currentStreak: savedStreak,
+      nextDay: cycleNextDay,
+      canClaimNow: false,
+      wasResetByExpiry: false,
+      msUntilNextClaim: DAILY_STREAK_COOLDOWN_MS - elapsed,
+      msUntilReset: DAILY_STREAK_RESET_WINDOW_MS - elapsed,
+      nextReward: DAILY_STREAK_REWARDS[cycleNextDay - 1] ?? DAILY_STREAK_REWARDS[0],
+      unlockedSkinParts,
+    };
+  }
+
+  if (elapsed <= DAILY_STREAK_RESET_WINDOW_MS) {
+    return {
+      currentStreak: savedStreak,
+      nextDay: cycleNextDay,
+      canClaimNow: true,
+      wasResetByExpiry: false,
+      msUntilNextClaim: 0,
+      msUntilReset: DAILY_STREAK_RESET_WINDOW_MS - elapsed,
+      nextReward: DAILY_STREAK_REWARDS[cycleNextDay - 1] ?? DAILY_STREAK_REWARDS[0],
+      unlockedSkinParts,
+    };
+  }
+
+  return {
+    currentStreak: 0,
+    nextDay: 1,
+    canClaimNow: true,
+    wasResetByExpiry: savedStreak > 0,
+    msUntilNextClaim: 0,
+    msUntilReset: 0,
+    nextReward: DAILY_STREAK_REWARDS[0],
+    unlockedSkinParts,
+  };
+}
+
+export async function claimDailyStreakReward(uid: string): Promise<DailyStreakClaimResult> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  try {
+    let result: DailyStreakClaimResult = {
+      claimedDay: 1,
+      coinsAwarded: 250,
+      unlockedPart: null,
+      wasReset: false,
+    };
+
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new Error('Perfil no encontrado.');
+      }
+      const data = snap.data() as UserProfileDoc;
+      const lastMs = extractFirestoreTimeMs(data.lastStreakClaimAt);
+      const prevStreak = Math.max(0, Math.min(7, Number(data.streakCount ?? 0)));
+      const nowMs = Date.now();
+      const elapsed = lastMs ? nowMs - lastMs : Number.POSITIVE_INFINITY;
+
+      if (lastMs && elapsed < DAILY_STREAK_COOLDOWN_MS) {
+        throw new Error('Todavía no han pasado 24 horas desde tu último premio de racha.');
+      }
+
+      const isResetOrFirst = !lastMs || elapsed > DAILY_STREAK_RESET_WINDOW_MS;
+      const nextDay = isResetOrFirst
+        ? 1
+        : prevStreak >= 1 && prevStreak < 7
+        ? prevStreak + 1
+        : 1;
+      const reward = DAILY_STREAK_REWARDS[nextDay - 1] ?? DAILY_STREAK_REWARDS[0];
+      const prevParts: UnlockedSkinPartKey[] = Array.isArray(data.unlockedSkinParts)
+        ? [...data.unlockedSkinParts]
+        : [];
+
+      const updatePayload: Record<string, unknown> = {
+        coins: data.coins + reward.coins,
+        streakCount: nextDay,
+        lastStreakClaimAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      let unlockedPart: UnlockedSkinPartKey | null = null;
+      if (reward.skinPart && !prevParts.includes(reward.skinPart)) {
+        updatePayload.unlockedSkinParts = [...prevParts, reward.skinPart];
+        unlockedPart = reward.skinPart;
+      }
+
+      tx.update(ref, updatePayload);
+      result = {
+        claimedDay: nextDay,
+        coinsAwarded: reward.coins,
+        unlockedPart,
+        unlockedPartLabel: reward.skinPartLabel,
+        wasReset: Boolean(lastMs && isResetOrFirst && prevStreak > 0),
+      };
+    });
+
+    return result;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('24 horas')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

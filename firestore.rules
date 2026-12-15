@@ -40,17 +40,105 @@ service cloud.firestore {
     function isValidLoadout(l) {
       return l is map &&
         l.keys().hasAll(['riderId', 'bikeModelId', 'paintId', 'wheelId', 'handlebarId', 'forkId']) &&
-        l.keys().hasOnly(['riderId', 'bikeModelId', 'paintId', 'wheelId', 'handlebarId', 'forkId']) &&
+        l.keys().hasOnly([
+          'riderId', 'bikeModelId', 'paintId', 'wheelId', 'handlebarId', 'forkId',
+          'headSkinId', 'chestSkinId', 'legsSkinId', 'shoesSkinId'
+        ]) &&
         l.riderId is string && l.riderId in ['mateo', 'valeria', 'diego', 'camila'] &&
         l.bikeModelId is string && l.bikeModelId in ['mtb-enduro', 'ruta-aero', 'gravel-terrazas', 'downhill-pro'] &&
         l.paintId is string && l.paintId in ['amber', 'crimson', 'carbon', 'cobalt', 'emerald', 'titanium'] &&
         l.wheelId is string && l.wheelId in ['knobby-mtb', 'gravel-mix', 'aero-carbon', 'slick-road'] &&
         l.handlebarId is string && l.handlebarId in ['flat-trail', 'drop-race', 'riser-bmx', 'flared-gravel'] &&
-        l.forkId is string && l.forkId in ['rigid-carbon', 'xc-120', 'double-crown'];
+        l.forkId is string && l.forkId in ['rigid-carbon', 'xc-120', 'double-crown'] &&
+        (!('headSkinId' in l) || l.headSkinId == 'vaquero') &&
+        (!('chestSkinId' in l) || l.chestSkinId == 'vaquero') &&
+        (!('legsSkinId' in l) || l.legsSkinId == 'vaquero') &&
+        (!('shoesSkinId' in l) || l.shoesSkinId == 'vaquero');
     }
 
     function isBoundedStringList(arr, maxLen) {
       return arr is list && arr.size() >= 1 && arr.size() <= maxLen && arr[0] is string && arr[0].size() <= 32;
+    }
+
+    function isValidSkinPartsList(arr) {
+      return arr is list && arr.size() <= 30 &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40)) &&
+        arr.hasOnly(['vaquero:head', 'vaquero:chest', 'vaquero:legs', 'vaquero:shoes']);
+    }
+
+    function hasUnlockedSkinPartsForLoadout(l, unlockedParts) {
+      return (!('headSkinId' in l) || (unlockedParts is list && 'vaquero:head' in unlockedParts)) &&
+        (!('chestSkinId' in l) || (unlockedParts is list && 'vaquero:chest' in unlockedParts)) &&
+        (!('legsSkinId' in l) || (unlockedParts is list && 'vaquero:legs' in unlockedParts)) &&
+        (!('shoesSkinId' in l) || (unlockedParts is list && 'vaquero:shoes' in unlockedParts));
+    }
+
+    function expectedStreakCoins(day) {
+      return day == 1 ? 250 :
+             day == 2 ? 400 :
+             day == 3 ? 600 :
+             day == 4 ? 850 :
+             day == 5 ? 1100 :
+             day == 6 ? 1500 :
+             day == 7 ? 2500 : 0;
+    }
+
+    function expectedStreakPart(day) {
+      return day == 2 ? 'vaquero:shoes' :
+             day == 4 ? 'vaquero:legs' :
+             day == 6 ? 'vaquero:chest' :
+             day == 7 ? 'vaquero:head' : '';
+    }
+
+    function isStreakResetOrFirst(existingData) {
+      return !('lastStreakClaimAt' in existingData) ||
+        request.time > existingData.lastStreakClaimAt + duration.value(48, 'h');
+    }
+
+    function canContinueStreak(existingData) {
+      return 'lastStreakClaimAt' in existingData &&
+        request.time >= existingData.lastStreakClaimAt + duration.value(24, 'h') &&
+        request.time <= existingData.lastStreakClaimAt + duration.value(48, 'h');
+    }
+
+    function expectedNextStreakDay(existingData) {
+      return isStreakResetOrFirst(existingData)
+        ? 1
+        : (
+            ('streakCount' in existingData && existingData.streakCount >= 1 && existingData.streakCount < 7)
+              ? existingData.streakCount + 1
+              : 1
+          );
+    }
+
+    function hasValidStreakSkinUnlock(existingData, incomingData, day) {
+      return expectedStreakPart(day) == ''
+        ? (
+            (!('unlockedSkinParts' in existingData) && (!('unlockedSkinParts' in incomingData) || incomingData.unlockedSkinParts == [])) ||
+            ('unlockedSkinParts' in existingData && incomingData.unlockedSkinParts == existingData.unlockedSkinParts)
+          )
+        : (
+            'unlockedSkinParts' in incomingData &&
+            (
+              ('unlockedSkinParts' in existingData && expectedStreakPart(day) in existingData.unlockedSkinParts && incomingData.unlockedSkinParts == existingData.unlockedSkinParts) ||
+              (
+                (!('unlockedSkinParts' in existingData) || !(expectedStreakPart(day) in existingData.unlockedSkinParts)) &&
+                incomingData.unlockedSkinParts.size() == (('unlockedSkinParts' in existingData) ? existingData.unlockedSkinParts.size() : 0) + 1 &&
+                (!('unlockedSkinParts' in existingData) || incomingData.unlockedSkinParts.hasAll(existingData.unlockedSkinParts)) &&
+                expectedStreakPart(day) in incomingData.unlockedSkinParts
+              )
+            )
+          );
+    }
+
+    function isValidStreakClaim(existingData, incomingData) {
+      return (isStreakResetOrFirst(existingData) || canContinueStreak(existingData)) &&
+        'streakCount' in incomingData &&
+        incomingData.streakCount == expectedNextStreakDay(existingData) &&
+        'lastStreakClaimAt' in incomingData &&
+        incomingData.lastStreakClaimAt == request.time &&
+        incomingData.coins == existingData.coins + expectedStreakCoins(expectedNextStreakDay(existingData)) &&
+        hasValidStreakSkinUnlock(existingData, incomingData, expectedNextStreakDay(existingData));
     }
 
     function isValidUsernameKey(k) {
@@ -92,6 +180,7 @@ service cloud.firestore {
           'uid', 'displayName', 'customName', 'coins',
           'unlockedRiders', 'unlockedBikes', 'unlockedWheels',
           'unlockedHandlebars', 'unlockedForks', 'unlockedPaints',
+          'unlockedSkinParts', 'streakCount', 'lastStreakClaimAt',
           'loadout', 'activeMatchId', 'racesPlayed', 'racesWon',
           'lastSoloClaimAt', 'createdAt', 'updatedAt'
         ]) &&
@@ -105,6 +194,9 @@ service cloud.firestore {
         isBoundedStringList(data.unlockedHandlebars, 10) &&
         isBoundedStringList(data.unlockedForks, 10) &&
         isBoundedStringList(data.unlockedPaints, 12) &&
+        (!('unlockedSkinParts' in data) || isValidSkinPartsList(data.unlockedSkinParts)) &&
+        (!('streakCount' in data) || (data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 7)) &&
+        (!('lastStreakClaimAt' in data) || data.lastStreakClaimAt is timestamp) &&
         isValidLoadout(data.loadout) &&
         data.activeMatchId is string && data.activeMatchId.size() <= 128 &&
         data.racesPlayed is int && data.racesPlayed >= 0 && data.racesPlayed <= 1000000 &&
@@ -256,6 +348,9 @@ service cloud.firestore {
         incoming().unlockedHandlebars.size() == 1 &&
         incoming().unlockedForks.size() == 1 &&
         incoming().unlockedPaints.size() == 1 &&
+        (!('unlockedSkinParts' in incoming()) || incoming().unlockedSkinParts.size() == 0) &&
+        (!('streakCount' in incoming()) || incoming().streakCount == 0) &&
+        !('lastStreakClaimAt' in incoming()) &&
         incoming().activeMatchId == '' &&
         (!('customName' in incoming()) || incoming().customName == '') &&
         incoming().racesPlayed == 0 &&
@@ -274,6 +369,10 @@ service cloud.firestore {
           // Action 1: Update loadout or activeMatchId (no coin, unlock, or customName changes)
           (
             isOwner(userId) &&
+            hasUnlockedSkinPartsForLoadout(
+              incoming().loadout,
+              ('unlockedSkinParts' in existing()) ? existing().unlockedSkinParts : []
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['loadout', 'activeMatchId', 'updatedAt'])
           ) ||
           // Action 2: Shop purchase (coins strictly decrease by at least 800)
@@ -287,6 +386,10 @@ service cloud.firestore {
             incoming().unlockedHandlebars.size() >= existing().unlockedHandlebars.size() &&
             incoming().unlockedForks.size() >= existing().unlockedForks.size() &&
             incoming().unlockedPaints.size() >= existing().unlockedPaints.size() &&
+            hasUnlockedSkinPartsForLoadout(
+              incoming().loadout,
+              ('unlockedSkinParts' in existing()) ? existing().unlockedSkinParts : []
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'coins', 'unlockedRiders', 'unlockedBikes', 'unlockedWheels',
               'unlockedHandlebars', 'unlockedForks', 'unlockedPaints',
@@ -384,6 +487,14 @@ service cloud.firestore {
                 )
               )
             )
+          ) ||
+          // Action 8: Claim 24-hour Daily Streak reward (Coins + Vaquero modular skin parts)
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coins', 'streakCount', 'lastStreakClaimAt', 'unlockedSkinParts', 'updatedAt'
+            ]) &&
+            isValidStreakClaim(existing(), incoming())
           )
         );
 
@@ -529,6 +640,20 @@ service cloud.firestore {
           isValidMatchPlayer(incoming(), playerId) &&
           exists(/databases/$(database)/documents/matches/$(matchId)) &&
           get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'waiting' &&
+          (
+            (
+              !('headSkinId' in incoming().loadout) &&
+              !('chestSkinId' in incoming().loadout) &&
+              !('legsSkinId' in incoming().loadout) &&
+              !('shoesSkinId' in incoming().loadout)
+            ) ||
+            hasUnlockedSkinPartsForLoadout(
+              incoming().loadout,
+              ('unlockedSkinParts' in get(/databases/$(database)/documents/users/$(playerId)).data)
+                ? get(/databases/$(database)/documents/users/$(playerId)).data.unlockedSkinParts
+                : []
+            )
+          ) &&
           incoming().ready == false &&
           incoming().entryPaid == false &&
           incoming().finished == false &&

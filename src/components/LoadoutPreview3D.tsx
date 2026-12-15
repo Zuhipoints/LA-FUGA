@@ -13,6 +13,7 @@ interface LoadoutPreview3DProps {
   onFocusZoneChange: (zone: PreviewFocusZone) => void;
   hasUnownedPreview: boolean;
   comingSoon?: boolean;
+  comingSoonLabel?: string;
   previewSummary: string;
 }
 
@@ -50,6 +51,7 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
   onFocusZoneChange,
   hasUnownedPreview,
   comingSoon = false,
+  comingSoonLabel = 'Edición PRO · Próximamente',
   previewSummary,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -297,7 +299,7 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
           }`}
         >
           {comingSoon
-            ? 'Edición PRO · Próximamente'
+            ? comingSoonLabel
             : hasUnownedPreview
             ? 'Vista previa · Sin comprar'
             : 'Vista previa · Equipado'}

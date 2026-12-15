@@ -10,6 +10,20 @@ export type WheelTypeId = 'knobby-mtb' | 'gravel-mix' | 'aero-carbon' | 'slick-r
 export type HandlebarTypeId = 'flat-trail' | 'drop-race' | 'riser-bmx' | 'flared-gravel';
 export type ForkTypeId = 'rigid-carbon' | 'xc-120' | 'double-crown';
 export type RiderId = 'mateo' | 'valeria' | 'diego' | 'camila';
+export type CharacterSkinSetId = 'spiderman' | 'superman' | 'policia' | 'hulk' | 'vaquero';
+export type CharacterSkinPart = 'head' | 'chest' | 'legs' | 'shoes';
+
+export interface CharacterSkinSetPreset {
+  id: CharacterSkinSetId;
+  name: string;
+  tagline: string;
+  badgeColor: string;
+  primaryHex: string;
+  secondaryHex: string;
+  comingSoon: boolean;
+  unlockSource?: 'streak';
+  partLabels: Record<CharacterSkinPart, string>;
+}
 
 export interface RiderPreset {
   id: RiderId;
@@ -85,7 +99,91 @@ export interface PlayerLoadout {
   wheelId: WheelTypeId;
   handlebarId: HandlebarTypeId;
   forkId: ForkTypeId;
+  /** Preview-only modular character skin overrides (not persisted to Firestore while Próximamente) */
+  headSkinId?: CharacterSkinSetId;
+  chestSkinId?: CharacterSkinSetId;
+  legsSkinId?: CharacterSkinSetId;
+  shoesSkinId?: CharacterSkinSetId;
 }
+
+export const CHARACTER_SKIN_SETS: CharacterSkinSetPreset[] = [
+  {
+    id: 'spiderman',
+    name: 'Spider-Man',
+    tagline: 'Traje arácnido rojo y azul con telaraña y ojos blancos',
+    badgeColor: 'from-red-500/25 to-blue-600/25 text-red-200 border-red-400/50',
+    primaryHex: '#dc2626',
+    secondaryHex: '#1d4ed8',
+    comingSoon: true,
+    partLabels: {
+      head: 'Máscara Arácnida',
+      chest: 'Pecho Telaraña',
+      legs: 'Pantalón Azul/Rojo',
+      shoes: 'Botas Arácnidas',
+    },
+  },
+  {
+    id: 'superman',
+    name: 'Superman',
+    tagline: 'Traje azul de acero, emblema en pecho, capa roja y botas',
+    badgeColor: 'from-blue-500/25 to-red-500/25 text-sky-200 border-sky-400/50',
+    primaryHex: '#1d4ed8',
+    secondaryHex: '#dc2626',
+    comingSoon: true,
+    partLabels: {
+      head: 'Rostro & Rizo Clásico',
+      chest: 'Pecho + Capa Roja',
+      legs: 'Pantalón + Cinturón',
+      shoes: 'Botas Rojas',
+    },
+  },
+  {
+    id: 'policia',
+    name: 'Policía',
+    tagline: 'Uniforme azul marino con gorra oficial, placa, cinturón táctico y botas',
+    badgeColor: 'from-sky-600/25 to-slate-700/40 text-sky-200 border-sky-400/50',
+    primaryHex: '#1e3a5f',
+    secondaryHex: '#0f172a',
+    comingSoon: true,
+    partLabels: {
+      head: 'Gorra Policial + Lentes',
+      chest: 'Camisa + Placa & Radio',
+      legs: 'Pantalón + Cinturón Táctico',
+      shoes: 'Botas Policiales',
+    },
+  },
+  {
+    id: 'hulk',
+    name: 'Hulk',
+    tagline: 'Fuerza gamma verde con torso musculoso, pantalón morado rasgado y pies gigantes',
+    badgeColor: 'from-emerald-500/25 to-purple-600/25 text-emerald-200 border-emerald-400/50',
+    primaryHex: '#4d8b31',
+    secondaryHex: '#6d28d9',
+    comingSoon: true,
+    partLabels: {
+      head: 'Cabeza Gamma + Cabello',
+      chest: 'Torso Musculoso Verde',
+      legs: 'Shorts Morados Rotas',
+      shoes: 'Pies Gamma Gigantes',
+    },
+  },
+  {
+    id: 'vaquero',
+    name: 'Vaquero',
+    tagline: 'Sombrero texano, chaleco de cuero con pañuelo, jeans con hebilla y botas · Se desbloquea con la Racha Diaria',
+    badgeColor: 'from-amber-500/25 to-orange-600/25 text-amber-200 border-amber-400/50',
+    primaryHex: '#92400e',
+    secondaryHex: '#1e3a8a',
+    comingSoon: false,
+    unlockSource: 'streak',
+    partLabels: {
+      head: 'Sombrero Texano',
+      chest: 'Chaleco Cuero & Pañuelo',
+      legs: 'Jeans + Hebilla Dorada',
+      shoes: 'Botas Vaqueras',
+    },
+  },
+];
 
 export const RIDER_PRESETS: RiderPreset[] = [
   {
@@ -286,3 +384,34 @@ export const DEFAULT_LOADOUT: PlayerLoadout = {
   handlebarId: 'flat-trail',
   forkId: 'xc-120',
 };
+
+export function sanitizePersistedLoadout(
+  raw: PlayerLoadout,
+  unlockedSkinParts?: string[]
+): PlayerLoadout {
+  const clean: PlayerLoadout = {
+    riderId: raw.riderId,
+    bikeModelId: raw.bikeModelId,
+    paintId: raw.paintId,
+    wheelId: raw.wheelId,
+    handlebarId: raw.handlebarId,
+    forkId: raw.forkId,
+  };
+  const allowPart = (partKey: string) =>
+    !unlockedSkinParts || unlockedSkinParts.includes(partKey);
+
+  if (raw.headSkinId === 'vaquero' && allowPart('vaquero:head')) {
+    clean.headSkinId = 'vaquero';
+  }
+  if (raw.chestSkinId === 'vaquero' && allowPart('vaquero:chest')) {
+    clean.chestSkinId = 'vaquero';
+  }
+  if (raw.legsSkinId === 'vaquero' && allowPart('vaquero:legs')) {
+    clean.legsSkinId = 'vaquero';
+  }
+  if (raw.shoesSkinId === 'vaquero' && allowPart('vaquero:shoes')) {
+    clean.shoesSkinId = 'vaquero';
+  }
+  return clean;
+}
+

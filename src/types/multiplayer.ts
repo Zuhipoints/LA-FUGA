@@ -166,6 +166,52 @@ export interface LeaderboardEntryDoc {
   bikeModelId: string;
 }
 
+export const DAILY_STREAK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const DAILY_STREAK_RESET_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+export type UnlockedSkinPartKey =
+  | 'vaquero:head'
+  | 'vaquero:chest'
+  | 'vaquero:legs'
+  | 'vaquero:shoes';
+
+export interface DailyStreakDayReward {
+  day: number;
+  coins: number;
+  skinPart?: UnlockedSkinPartKey;
+  skinPartLabel?: string;
+}
+
+export const DAILY_STREAK_REWARDS: DailyStreakDayReward[] = [
+  { day: 1, coins: 250 },
+  {
+    day: 2,
+    coins: 400,
+    skinPart: 'vaquero:shoes',
+    skinPartLabel: 'Botas Vaqueras (Zapatos)',
+  },
+  { day: 3, coins: 600 },
+  {
+    day: 4,
+    coins: 850,
+    skinPart: 'vaquero:legs',
+    skinPartLabel: 'Jeans + Hebilla Dorada (Pantalones)',
+  },
+  { day: 5, coins: 1100 },
+  {
+    day: 6,
+    coins: 1500,
+    skinPart: 'vaquero:chest',
+    skinPartLabel: 'Chaleco Cuero & Pañuelo (Pecho)',
+  },
+  {
+    day: 7,
+    coins: 2500,
+    skinPart: 'vaquero:head',
+    skinPartLabel: 'Sombrero Texano (Cabeza)',
+  },
+];
+
 export interface UserProfileDoc {
   uid: string;
   displayName: string;
@@ -177,6 +223,9 @@ export interface UserProfileDoc {
   unlockedHandlebars: string[];
   unlockedForks: string[];
   unlockedPaints: string[];
+  unlockedSkinParts?: UnlockedSkinPartKey[];
+  streakCount?: number;
+  lastStreakClaimAt?: unknown;
   loadout: PlayerLoadout;
   activeMatchId: string;
   racesPlayed: number;

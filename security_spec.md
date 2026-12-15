@@ -7,6 +7,7 @@
 4. **Match Phase & Start Gate**: Matches only support `phaseSize in [3, 6, 9, 12]`, `entryCost == 1000`, and only transition `'waiting' -> 'racing'` when `playerCount == phaseSize` and `readyCount == phaseSize`.
 5. **Terminal State Locking**: Once a match reaches `status == 'finished'`, no further updates are permitted on `/matches/{matchId}`. Once a player marks `rewardClaimed == true` or `abandoned == true`, those flags cannot revert.
 6. **Temporal Integrity & Path Hardening**: All `createdAt`/`updatedAt` timestamps must equal `request.time`. All document IDs are checked via `isValidId()`.
+7. **24h Daily Streak & Vaquero Skin Parts**: Daily streak claims enforce `request.time >= lastStreakClaimAt + 24h` (or immediate Day 1 if never claimed or `> 48h` missed-day reset), strictly increment `streakCount` (1..7 -> 1), grant exact day coins (`250..2500`), and only unlock the corresponding Vaquero modular part (`vaquero:shoes` Day 2, `vaquero:legs` Day 4, `vaquero:chest` Day 6, `vaquero:head` Day 7). Equipping Vaquero parts in `loadout` requires ownership in `unlockedSkinParts`.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated `get` on `/users/u1`
@@ -21,3 +22,5 @@
 10. Creating `/matches/missing/players/u1` when parent match does not exist
 11. Updating `/matches/m1/players/u2` while authenticated as `u1`
 12. Creating `/matches/m1` with `createdAt` forged to a client timestamp instead of `request.time`
+13. Claiming Daily Streak reward before 24h elapsed, forging `streakCount` after `> 48h` gap, or adding un-earned `'vaquero:head'` before Day 7
+14. Equipping `loadout.headSkinId: 'vaquero'` when `'vaquero:head'` is not in `unlockedSkinParts`

@@ -40,13 +40,37 @@
           "enum": ["rigid-carbon", "xc-120", "double-crown"],
           "maxLength": 32,
           "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "headSkinId": {
+          "type": "string",
+          "enum": ["vaquero"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "chestSkinId": {
+          "type": "string",
+          "enum": ["vaquero"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "legsSkinId": {
+          "type": "string",
+          "enum": ["vaquero"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "shoesSkinId": {
+          "type": "string",
+          "enum": ["vaquero"],
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
         }
       },
       "required": ["riderId", "bikeModelId", "paintId", "wheelId", "handlebarId", "forkId"]
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Perfil privado del jugador con saldo de monedas de oro, artículos desbloqueados y equipamiento actual",
+      "description": "Perfil privado del jugador con saldo de monedas de oro, artículos desbloqueados, racha diaria de 24h y equipamiento actual",
       "type": "object",
       "properties": {
         "uid": {
@@ -92,6 +116,19 @@
         "unlockedPaints": {
           "type": "array",
           "description": "Lista de pinturas desbloqueadas"
+        },
+        "unlockedSkinParts": {
+          "type": "array",
+          "description": "Partes modulares de skin de personaje desbloqueadas mediante la racha diaria"
+        },
+        "streakCount": {
+          "type": "integer",
+          "description": "Día actual acumulado en la racha diaria de 24 horas (0 a 7)"
+        },
+        "lastStreakClaimAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo del último premio reclamado en la racha diaria"
         },
         "loadout": {
           "type": "object",

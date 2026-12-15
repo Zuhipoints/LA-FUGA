@@ -6,6 +6,7 @@ import {
   PAINT_FINISHES,
   RIDER_PRESETS,
   WHEEL_OPTIONS,
+  type CharacterSkinSetId,
   type PlayerLoadout,
 } from '../types/customization';
 
@@ -448,6 +449,386 @@ function createSpiderWebTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createSpiderMaskFaceTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(256, 250, 20, 256, 256, 290);
+    grad.addColorStop(0, '#ef4444');
+    grad.addColorStop(0.55, '#dc2626');
+    grad.addColorStop(1, '#7f1d1d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    const cx = 256;
+    const cy = 282;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 4.2;
+
+    const spokes = 14;
+    for (let i = 0; i < spokes; i++) {
+      const a = (i / spokes) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * 380, cy + Math.sin(a) * 380);
+      ctx.stroke();
+    }
+
+    for (const r of [36, 76, 122, 174, 232, 294]) {
+      ctx.beginPath();
+      for (let i = 0; i <= spokes; i++) {
+        const a0 = (i / spokes) * Math.PI * 2;
+        const x0 = cx + Math.cos(a0) * r;
+        const y0 = cy + Math.sin(a0) * r;
+        if (i === 0) {
+          ctx.moveTo(x0, y0);
+        } else {
+          const aPrev = ((i - 0.5) / spokes) * Math.PI * 2;
+          const cpx = cx + Math.cos(aPrev) * (r * 0.88);
+          const cpy = cy + Math.sin(aPrev) * (r * 0.88);
+          ctx.quadraticCurveTo(cpx, cpy, x0, y0);
+        }
+      }
+      ctx.stroke();
+    }
+
+    // Iconic angled white Spider-Man lenses with bold black outlines
+    for (const side of [-1, 1] as const) {
+      ctx.save();
+      ctx.translate(256 + side * 38, 252);
+      ctx.rotate(side * -0.28);
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.moveTo(-26 * side, 12);
+      ctx.quadraticCurveTo(2 * side, -24, 30 * side, -16);
+      ctx.quadraticCurveTo(22 * side, 20, -26 * side, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(-18 * side, 8);
+      ctx.quadraticCurveTo(2 * side, -16, 22 * side, -10);
+      ctx.quadraticCurveTo(16 * side, 13, -18 * side, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createThemedFaceTexture(
+  theme: Exclude<CharacterSkinSetId, 'spiderman'>,
+  fallbackSkin: string,
+  fallbackHair: string
+): THREE.CanvasTexture {
+  const skinHex =
+    theme === 'hulk'
+      ? '#4d8b31'
+      : theme === 'superman'
+      ? '#e6b696'
+      : theme === 'vaquero'
+      ? '#cf8e67'
+      : fallbackSkin;
+  const hairHex =
+    theme === 'hulk'
+      ? '#0b0d10'
+      : theme === 'superman'
+      ? '#0f172a'
+      : theme === 'vaquero'
+      ? '#2b1810'
+      : fallbackHair;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const base = new THREE.Color(skinHex);
+    const shadowTone = base.clone().lerp(new THREE.Color(theme === 'hulk' ? '#1a3812' : '#5a2d1e'), 0.36);
+    const highlightTone = base.clone().lerp(new THREE.Color(theme === 'hulk' ? '#84cc16' : '#ffe6d5'), 0.2);
+
+    ctx.fillStyle = `#${base.getHexString()}`;
+    ctx.fillRect(0, 0, 512, 512);
+
+    const foreGrad = ctx.createRadialGradient(256, 210, 14, 256, 210, 136);
+    foreGrad.addColorStop(
+      0,
+      `rgba(${Math.round(highlightTone.r * 255)},${Math.round(highlightTone.g * 255)},${Math.round(
+        highlightTone.b * 255
+      )},0.48)`
+    );
+    foreGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = foreGrad;
+    ctx.fillRect(96, 110, 320, 210);
+
+    const jawGrad = ctx.createLinearGradient(0, 330, 0, 490);
+    jawGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    jawGrad.addColorStop(
+      1,
+      `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(
+        shadowTone.b * 255
+      )},0.52)`
+    );
+    ctx.fillStyle = jawGrad;
+    ctx.fillRect(0, 330, 512, 182);
+
+    // Hair cap across scalp top & back/sides
+    ctx.fillStyle = hairHex;
+    ctx.fillRect(0, 0, 512, 174);
+    ctx.fillRect(0, 150, 152, 225);
+    ctx.fillRect(360, 150, 152, 225);
+
+    ctx.fillStyle = `#${base.getHexString()}`;
+    ctx.beginPath();
+    ctx.ellipse(256, 202, 86, 46, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    if (theme === 'vaquero') {
+      // Rugged cowboy stubble + bold western mustache
+      ctx.fillStyle = 'rgba(28, 16, 10, 0.2)';
+      ctx.beginPath();
+      ctx.ellipse(256, 366, 74, 48, 0, 0, Math.PI);
+      ctx.fill();
+
+      ctx.fillStyle = '#2b1810';
+      ctx.beginPath();
+      ctx.moveTo(256, 306);
+      ctx.quadraticCurveTo(234, 302, 218, 322);
+      ctx.quadraticCurveTo(238, 318, 256, 314);
+      ctx.quadraticCurveTo(274, 318, 294, 322);
+      ctx.quadraticCurveTo(278, 302, 256, 306);
+      ctx.fill();
+    }
+
+    // Expressive brows (extra intense angry V-brows for Hulk)
+    ctx.strokeStyle = hairHex;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = theme === 'hulk' ? 9.5 : 6.5;
+    ctx.beginPath();
+    ctx.moveTo(212, theme === 'hulk' ? 232 : 240);
+    ctx.quadraticCurveTo(227, theme === 'hulk' ? 236 : 232, 243, theme === 'hulk' ? 248 : 239);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(269, theme === 'hulk' ? 248 : 239);
+    ctx.quadraticCurveTo(285, theme === 'hulk' ? 236 : 232, 300, theme === 'hulk' ? 232 : 240);
+    ctx.stroke();
+
+    // Eyes
+    const irisHex = theme === 'superman' ? '#1d4ed8' : theme === 'hulk' ? '#15803d' : '#2d1c14';
+    for (const ex of [227, 285]) {
+      ctx.fillStyle = '#f8f5f2';
+      ctx.beginPath();
+      ctx.ellipse(ex, 256, 12.5, theme === 'hulk' ? 5.8 : 6.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = irisHex;
+      ctx.beginPath();
+      ctx.arc(ex, 256, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.arc(ex, 256, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 1.8, 254.2, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Mouth / gritted roar for Hulk vs composed lips
+    if (theme === 'hulk') {
+      ctx.fillStyle = '#1f2937';
+      ctx.beginPath();
+      ctx.roundRect(228, 316, 56, 18, 6);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(232, 319, 48, 11);
+      ctx.strokeStyle = '#374151';
+      ctx.lineWidth = 1.6;
+      for (let tx = 240; tx <= 272; tx += 8) {
+        ctx.beginPath();
+        ctx.moveTo(tx, 319);
+        ctx.lineTo(tx, 330);
+        ctx.stroke();
+      }
+    } else {
+      const upperLip = base.clone().lerp(new THREE.Color('#9e4742'), 0.45);
+      const lowerLip = base.clone().lerp(new THREE.Color('#c26860'), 0.4);
+      ctx.fillStyle = `#${upperLip.getHexString()}`;
+      ctx.beginPath();
+      ctx.moveTo(239, 323);
+      ctx.quadraticCurveTo(256, 317, 273, 323);
+      ctx.quadraticCurveTo(256, 326, 239, 323);
+      ctx.fill();
+      ctx.fillStyle = `#${lowerLip.getHexString()}`;
+      ctx.beginPath();
+      ctx.ellipse(256, 326.5, 14, 4.5, 0, 0, Math.PI);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createChestEmblemTexture(
+  theme: 'spiderman' | 'superman' | 'policia'
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 192);
+    if (theme === 'spiderman') {
+      // Bold black chest spider icon
+      ctx.fillStyle = '#09090b';
+      ctx.strokeStyle = '#09090b';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.ellipse(128, 108, 18, 28, 0, 0, Math.PI * 2);
+      ctx.ellipse(128, 70, 11, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const side of [-1, 1]) {
+        const legs = [
+          [16, -24, 52, -56, 62, -78],
+          [18, -10, 62, -26, 76, -42],
+          [18, 8, 60, 28, 72, 54],
+          [14, 24, 46, 56, 54, 82],
+        ];
+        for (const [x1, y1, x2, y2, x3, y3] of legs) {
+          ctx.beginPath();
+          ctx.moveTo(128 + side * x1, 96 + y1);
+          ctx.lineTo(128 + side * x2, 96 + y2);
+          ctx.lineTo(128 + side * x3, 96 + y3);
+          ctx.stroke();
+        }
+      }
+    } else if (theme === 'superman') {
+      // Classic pentagonal hero crest in crimson & gold
+      ctx.beginPath();
+      ctx.moveTo(56, 44);
+      ctx.lineTo(200, 44);
+      ctx.lineTo(232, 84);
+      ctx.lineTo(128, 168);
+      ctx.lineTo(24, 84);
+      ctx.closePath();
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 11;
+      ctx.strokeStyle = '#dc2626';
+      ctx.stroke();
+
+      ctx.fillStyle = '#dc2626';
+      ctx.font = '900 94px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('S', 128, 98);
+    } else {
+      // Police gold shield badge
+      ctx.beginPath();
+      ctx.moveTo(128, 28);
+      ctx.quadraticCurveTo(182, 42, 198, 76);
+      ctx.quadraticCurveTo(188, 148, 128, 170);
+      ctx.quadraticCurveTo(68, 148, 58, 76);
+      ctx.quadraticCurveTo(74, 42, 128, 28);
+      ctx.closePath();
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#78350f';
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e3a8a';
+      ctx.font = '900 26px "Inter", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('POLICÍA', 128, 96);
+      ctx.fillStyle = '#78350f';
+      ctx.font = '900 32px Arial, sans-serif';
+      ctx.fillText('★', 128, 134);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createVaqueroPlaidTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
+    for (let i = 0; i < 128; i += 32) {
+      ctx.fillRect(i, 0, 12, 128);
+      ctx.fillRect(0, i, 128, 12);
+    }
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+    for (let i = 16; i < 128; i += 32) {
+      ctx.fillRect(i, 0, 6, 128);
+      ctx.fillRect(0, i, 128, 6);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createHulkChestTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#5ea33a');
+    grad.addColorStop(0.55, '#4d8b31');
+    grad.addColorStop(1, '#366522');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Sculpted pectoral & six-pack gamma shading
+    ctx.strokeStyle = 'rgba(22, 54, 15, 0.42)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(42, 92);
+    ctx.quadraticCurveTo(85, 118, 128, 96);
+    ctx.quadraticCurveTo(171, 118, 214, 92);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(128, 72);
+    ctx.lineTo(128, 220);
+    ctx.stroke();
+
+    for (const ay of [136, 168, 200]) {
+      ctx.beginPath();
+      ctx.moveTo(90, ay);
+      ctx.lineTo(166, ay);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function buildWheel(
   radius: number,
   tireThickness: number,
@@ -680,49 +1061,164 @@ export function createBicycleRig(
     metalness: 0.05,
     roughness: 0.86,
   });
-  const jerseyClothTex = createClothWeaveTexture(rider.jerseyColor, false);
-  const shortsClothTex = createClothWeaveTexture(rider.shortsColor, true);
-  const limbSkinTex = createLimbSkinTexture(rider.skinColor);
-  const faceSkinTex = createFaceSkinTexture(
-    rider.skinColor,
-    rider.hairColor || '#181414',
-    Boolean(rider.hasStubble)
+  const headSkin = loadout.headSkinId;
+  const chestSkin = loadout.chestSkinId;
+  const legsSkin = loadout.legsSkinId;
+  const shoesSkin = loadout.shoesSkinId;
+
+  const effectiveChestJerseyColor =
+    chestSkin === 'spiderman'
+      ? '#dc2626'
+      : chestSkin === 'superman'
+      ? '#1d4ed8'
+      : chestSkin === 'policia'
+      ? '#1e3a5f'
+      : chestSkin === 'hulk'
+      ? '#4d8b31'
+      : chestSkin === 'vaquero'
+      ? '#b91c1c'
+      : rider.jerseyColor;
+
+  const effectiveChestAccentColor =
+    chestSkin === 'spiderman'
+      ? '#1d4ed8'
+      : chestSkin === 'superman'
+      ? '#facc15'
+      : chestSkin === 'policia'
+      ? '#facc15'
+      : chestSkin === 'hulk'
+      ? '#7c3aed'
+      : chestSkin === 'vaquero'
+      ? '#f59e0b'
+      : rider.helmetColor === '#151922'
+      ? '#f59e0b'
+      : rider.helmetColor;
+
+  const jerseyClothTex =
+    chestSkin === 'spiderman'
+      ? createSpiderWebTexture()
+      : chestSkin === 'hulk'
+      ? createHulkChestTexture()
+      : chestSkin === 'vaquero'
+      ? createVaqueroPlaidTexture()
+      : createClothWeaveTexture(effectiveChestJerseyColor, false);
+
+  const effectiveShortsColor =
+    legsSkin === 'spiderman'
+      ? '#1d4ed8'
+      : legsSkin === 'superman'
+      ? '#1d4ed8'
+      : legsSkin === 'policia'
+      ? '#172554'
+      : legsSkin === 'hulk'
+      ? '#6d28d9'
+      : legsSkin === 'vaquero'
+      ? '#1e3a8a'
+      : rider.shortsColor;
+  const shortsClothTex = createClothWeaveTexture(effectiveShortsColor, true);
+
+  const headSkinColor =
+    headSkin === 'hulk'
+      ? '#4d8b31'
+      : headSkin === 'superman'
+      ? '#e6b696'
+      : headSkin === 'vaquero'
+      ? '#cf8e67'
+      : rider.skinColor;
+  const headSkinTex = createLimbSkinTexture(headSkinColor);
+  const armSkinTex = createLimbSkinTexture(
+    chestSkin === 'hulk' ? '#4d8b31' : rider.skinColor
   );
-  createdTextures.push(jerseyClothTex, shortsClothTex, limbSkinTex, faceSkinTex);
+  const legSkinTex = createLimbSkinTexture(
+    legsSkin === 'hulk' ? '#4d8b31' : rider.skinColor
+  );
+  const footSkinTex = createLimbSkinTexture(
+    shoesSkin === 'hulk' ? '#4d8b31' : rider.skinColor
+  );
+
+  const faceSkinTex =
+    headSkin === 'spiderman'
+      ? createSpiderMaskFaceTexture()
+      : headSkin
+      ? createThemedFaceTexture(
+          headSkin,
+          rider.skinColor,
+          rider.hairColor || '#181414'
+        )
+      : createFaceSkinTexture(
+          rider.skinColor,
+          rider.hairColor || '#181414',
+          Boolean(rider.hasStubble)
+        );
+  createdTextures.push(
+    jerseyClothTex,
+    shortsClothTex,
+    headSkinTex,
+    armSkinTex,
+    legSkinTex,
+    footSkinTex,
+    faceSkinTex
+  );
 
   const jerseyMat = new THREE.MeshStandardMaterial({
     map: jerseyClothTex,
     color: 0xffffff,
-    metalness: 0.03,
-    roughness: 0.84,
+    metalness: chestSkin === 'spiderman' || chestSkin === 'superman' ? 0.1 : 0.03,
+    roughness: chestSkin === 'hulk' ? 0.56 : 0.78,
   });
   const jerseyAccentMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(rider.helmetColor === '#151922' ? '#f59e0b' : rider.helmetColor),
-    metalness: 0.1,
-    roughness: 0.6,
+    color: new THREE.Color(effectiveChestAccentColor),
+    metalness: 0.14,
+    roughness: 0.52,
   });
   const shortsMat = new THREE.MeshStandardMaterial({
     map: shortsClothTex,
     color: 0xffffff,
-    metalness: 0.02,
-    roughness: 0.88,
+    metalness: 0.03,
+    roughness: 0.86,
   });
-  const skinMat = new THREE.MeshStandardMaterial({
-    map: limbSkinTex,
+  const headSkinMat = new THREE.MeshStandardMaterial({
+    map: headSkinTex,
     color: 0xffffff,
     metalness: 0.02,
     roughness: 0.56,
   });
+  const armSkinMat = new THREE.MeshStandardMaterial({
+    map: armSkinTex,
+    color: 0xffffff,
+    metalness: 0.02,
+    roughness: 0.56,
+  });
+  const legSkinMat = new THREE.MeshStandardMaterial({
+    map: legSkinTex,
+    color: 0xffffff,
+    metalness: 0.02,
+    roughness: 0.56,
+  });
+  const footSkinMat = new THREE.MeshStandardMaterial({
+    map: footSkinTex,
+    color: 0xffffff,
+    metalness: 0.02,
+    roughness: 0.58,
+  });
   const faceSkinMat = new THREE.MeshStandardMaterial({
     map: faceSkinTex,
     color: 0xffffff,
-    metalness: 0.02,
-    roughness: 0.54,
+    metalness: headSkin === 'spiderman' ? 0.08 : 0.02,
+    roughness: headSkin === 'spiderman' ? 0.62 : 0.54,
   });
   const hairMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(rider.hairColor || '#181414'),
+    color: new THREE.Color(
+      headSkin === 'hulk'
+        ? '#0b0d10'
+        : headSkin === 'superman'
+        ? '#0f172a'
+        : headSkin === 'vaquero'
+        ? '#2b1810'
+        : rider.hairColor || '#181414'
+    ),
     metalness: 0.04,
-    roughness: 0.88,
+    roughness: 0.86,
   });
   const helmetMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(rider.helmetColor),
@@ -735,14 +1231,32 @@ export function createBicycleRig(
     metalness: 0.78,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
-    color: 0x111827,
-    metalness: 0.08,
-    roughness: 0.72,
+    color:
+      shoesSkin === 'spiderman' || shoesSkin === 'superman'
+        ? 0xdc2626
+        : shoesSkin === 'policia'
+        ? 0x090d14
+        : shoesSkin === 'hulk'
+        ? 0x4d8b31
+        : shoesSkin === 'vaquero'
+        ? 0x7c2d12
+        : 0x111827,
+    metalness: shoesSkin === 'policia' ? 0.24 : 0.08,
+    roughness: shoesSkin === 'policia' ? 0.24 : shoesSkin === 'vaquero' ? 0.52 : 0.72,
   });
   const shoeSoleMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    metalness: 0.02,
-    roughness: 0.64,
+    color:
+      shoesSkin === 'spiderman' || shoesSkin === 'policia'
+        ? 0x0f172a
+        : shoesSkin === 'superman'
+        ? 0x991b1b
+        : shoesSkin === 'hulk'
+        ? 0x366522
+        : shoesSkin === 'vaquero'
+        ? 0x3b1708
+        : 0xf8fafc,
+    metalness: 0.04,
+    roughness: 0.68,
   });
 
   // Raise axle by tireThickness so tire bottom touches y = 0 flush without sinking
@@ -1139,16 +1653,67 @@ export function createBicycleRig(
   riderTorso.position.set(0, torsoBaseY, torsoBaseZ);
   riderRoot.add(riderTorso);
 
-  // Sculpted pelvis & relaxed athletic shorts waistband
+  // Sculpted pelvis & themed shorts/waistband/belt
+  const pelvisMat =
+    legsSkin === 'superman'
+      ? new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, metalness: 0.08 })
+      : shortsMat;
   const pelvis = new THREE.Mesh(
     new THREE.SphereGeometry(0.118, 16, 12),
-    shortsMat
+    pelvisMat
   );
-  pelvis.scale.set(1.24, 0.78, 0.92);
+  pelvis.scale.set(
+    legsSkin === 'hulk' ? 1.4 : 1.24,
+    0.78,
+    legsSkin === 'hulk' ? 1.02 : 0.92
+  );
   pelvis.position.set(0, 0.025, 0.005);
   pelvis.rotation.x = -0.32;
   pelvis.castShadow = true;
   riderTorso.add(pelvis);
+
+  if (legsSkin === 'superman' || legsSkin === 'policia' || legsSkin === 'vaquero') {
+    const beltColor =
+      legsSkin === 'superman' ? 0xfacc15 : legsSkin === 'policia' ? 0x0f172a : 0x78350f;
+    const buckleColor = legsSkin === 'superman' ? 0xfef08a : 0xfacc15;
+    const beltMat = new THREE.MeshStandardMaterial({
+      color: beltColor,
+      metalness: legsSkin === 'superman' ? 0.55 : 0.2,
+      roughness: legsSkin === 'superman' ? 0.25 : 0.6,
+    });
+    const buckleMat = new THREE.MeshStandardMaterial({
+      color: buckleColor,
+      metalness: 0.85,
+      roughness: 0.2,
+    });
+    const beltRing = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.016, 8, 22), beltMat);
+    beltRing.rotation.x = Math.PI / 2 - 0.32;
+    beltRing.scale.set(1.16, 0.88, 1);
+    beltRing.position.set(0, 0.068, -0.01);
+    riderTorso.add(beltRing);
+
+    const buckle = new THREE.Mesh(
+      legsSkin === 'vaquero'
+        ? new THREE.CylinderGeometry(0.03, 0.03, 0.015, 16)
+        : new THREE.BoxGeometry(0.044, 0.032, 0.016),
+      buckleMat
+    );
+    if (legsSkin === 'vaquero') {
+      buckle.rotation.x = Math.PI / 2 - 0.32;
+    } else {
+      buckle.rotation.x = -0.32;
+    }
+    buckle.position.set(0, 0.04, -0.125);
+    riderTorso.add(buckle);
+
+    if (legsSkin === 'policia') {
+      for (const side of [-1, 1]) {
+        const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.045, 0.055), beltMat);
+        pouch.position.set(side * 0.148, 0.05, 0.01);
+        riderTorso.add(pouch);
+      }
+    }
+  }
 
   // Forward athletic lean angle (-X rotation tilts +Y forward toward -Z handlebars!)
   const leanPitch = barOpt.isDrop ? 0.7 : 0.56;
@@ -1156,6 +1721,8 @@ export function createBicycleRig(
   spineGroup.position.set(0, 0.055, -0.02);
   spineGroup.rotation.x = -leanPitch;
   riderTorso.add(spineGroup);
+
+  const isHulkChest = chestSkin === 'hulk';
 
   // Smooth anatomical Lathe torso (waist -> ribcage -> broad pecs/lats -> shoulder trap slope -> neck)
   const torsoProfile = [
@@ -1172,41 +1739,151 @@ export function createBicycleRig(
     new THREE.LatheGeometry(torsoProfile, 20),
     jerseyMat
   );
-  sculptedTorso.scale.set(1.22, 1, 0.8);
+  sculptedTorso.scale.set(
+    isHulkChest ? 1.48 : 1.22,
+    isHulkChest ? 1.05 : 1,
+    isHulkChest ? 0.96 : 0.8
+  );
   sculptedTorso.castShadow = true;
   spineGroup.add(sculptedTorso);
 
   // Sculpted shirt hem cuff & rolled crewneck collar
+  const shirtHemMat = isHulkChest
+    ? new THREE.MeshStandardMaterial({ color: 0x6d28d9, roughness: 0.9 })
+    : jerseyMat;
   const shirtHem = new THREE.Mesh(
-    new THREE.TorusGeometry(0.098, 0.012, 8, 22),
-    jerseyMat
+    new THREE.TorusGeometry(0.098, isHulkChest ? 0.02 : 0.012, 8, 22),
+    shirtHemMat
   );
   shirtHem.rotation.x = Math.PI / 2;
-  shirtHem.scale.set(1.2, 0.8, 1);
+  shirtHem.scale.set(isHulkChest ? 1.42 : 1.2, isHulkChest ? 0.94 : 0.8, 1);
   shirtHem.position.set(0, 0.015, 0);
   spineGroup.add(shirtHem);
 
   const collar = new THREE.Mesh(
     new THREE.TorusGeometry(0.056, 0.014, 10, 20),
-    jerseyMat
+    isHulkChest
+      ? armSkinMat
+      : chestSkin === 'vaquero'
+      ? new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 })
+      : jerseyMat
   );
   collar.rotation.x = Math.PI / 2 + 0.18;
-  collar.scale.set(1.08, 0.92, 1);
+  collar.scale.set(isHulkChest ? 1.24 : 1.08, 0.92, 1);
   collar.position.set(0, 0.438, -0.008);
   spineGroup.add(collar);
 
   // Subtle dorsal racing trim & jersey pockets (+Z = back)
-  const rearPockets = new THREE.Mesh(
-    new THREE.BoxGeometry(0.162, 0.078, 0.022),
-    shortsMat
-  );
-  rearPockets.position.set(0, 0.085, 0.086);
-  spineGroup.add(rearPockets);
+  if (!isHulkChest && chestSkin !== 'superman') {
+    const rearPockets = new THREE.Mesh(
+      new THREE.BoxGeometry(0.162, 0.078, 0.022),
+      chestSkin === 'spiderman'
+        ? new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.7 })
+        : shortsMat
+    );
+    rearPockets.position.set(0, 0.085, 0.086);
+    spineGroup.add(rearPockets);
+  }
+
+  // Chest-specific hero/uniform 3D accessories & emblems
+  if (chestSkin === 'spiderman' || chestSkin === 'superman' || chestSkin === 'policia') {
+    const emblemTex = createChestEmblemTexture(chestSkin);
+    createdTextures.push(emblemTex);
+    const emblemMat = new THREE.MeshStandardMaterial({
+      map: emblemTex,
+      transparent: true,
+      roughness: 0.45,
+      metalness: chestSkin === 'policia' ? 0.55 : 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    });
+
+    if (chestSkin === 'policia') {
+      // Dark tactical tie + silver star badge on left chest + shoulder radio
+      const tieMat = new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.55 });
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.24, 0.016), tieMat);
+      tie.position.set(0, 0.295, -0.105);
+      spineGroup.add(tie);
+
+      const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.052), emblemMat);
+      badge.rotation.y = Math.PI;
+      badge.position.set(-0.074, 0.35, -0.106);
+      spineGroup.add(badge);
+
+      const radioMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45 });
+      const radio = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, 0.028), radioMat);
+      radio.position.set(0.105, 0.38, -0.052);
+      spineGroup.add(radio);
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.06, 6), radioMat);
+      antenna.position.set(0.112, 0.425, -0.052);
+      spineGroup.add(antenna);
+    } else {
+      // Large Spider-Man or Superman chest crest centered cleanly
+      const crest = new THREE.Mesh(new THREE.PlaneGeometry(0.145, 0.11), emblemMat);
+      crest.rotation.order = 'YXZ';
+      crest.rotation.y = Math.PI;
+      crest.rotation.x = 0.08;
+      crest.position.set(0, 0.34, -0.113);
+      spineGroup.add(crest);
+    }
+  }
+
+  if (chestSkin === 'superman') {
+    // Flowing crimson Hero Cape mounted cleanly behind shoulders clear of saddle & rear tire
+    const capeMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.72,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    });
+    const capeShape = new THREE.Shape();
+    capeShape.moveTo(-0.15, 0);
+    capeShape.lineTo(0.15, 0);
+    capeShape.quadraticCurveTo(0.24, -0.34, 0.29, -0.62);
+    capeShape.quadraticCurveTo(0, -0.66, -0.29, -0.62);
+    capeShape.quadraticCurveTo(-0.24, -0.34, -0.15, 0);
+    const capeMesh = new THREE.Mesh(new THREE.ShapeGeometry(capeShape), capeMat);
+    capeMesh.position.set(0, 0.42, 0.075);
+    capeMesh.rotation.x = 0.38;
+    capeMesh.castShadow = true;
+    spineGroup.add(capeMesh);
+
+    const claspMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.85,
+      roughness: 0.2,
+    });
+    for (const side of [-1, 1]) {
+      const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), claspMat);
+      clasp.position.set(side * 0.125, 0.415, 0.02);
+      spineGroup.add(clasp);
+    }
+  }
+
+  if (chestSkin === 'vaquero') {
+    // Rich saddle-brown leather cowboy vest panels + red bandana neckerchief knot
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      roughness: 0.68,
+      metalness: 0.08,
+    });
+    for (const side of [-1, 1]) {
+      const vestPanel = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.29, 0.165), leatherMat);
+      vestPanel.position.set(side * 0.085, 0.23, 0);
+      spineGroup.add(vestPanel);
+    }
+    const bandanaMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 });
+    const bandanaFront = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.082, 4), bandanaMat);
+    bandanaFront.rotation.z = Math.PI;
+    bandanaFront.rotation.y = Math.PI / 4;
+    bandanaFront.position.set(0, 0.395, -0.075);
+    spineGroup.add(bandanaFront);
+  }
 
   // "LA FUGA" Printed Jersey Panels (Back + Front Chest) on ALL player shirts
   const laFugaTex = createLaFugaJerseyTexture(
-    rider.jerseyColor,
-    rider.helmetColor === '#151922' ? '#f59e0b' : rider.helmetColor
+    effectiveChestJerseyColor,
+    effectiveChestAccentColor
   );
   createdTextures.push(laFugaTex);
   const laFugaMat = new THREE.MeshStandardMaterial({
@@ -1219,21 +1896,47 @@ export function createBicycleRig(
   });
 
   const backLogoPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.135), laFugaMat);
-  backLogoPanel.position.set(0, 0.295, 0.112);
-  backLogoPanel.rotation.x = 0.09;
+  backLogoPanel.position.set(
+    0,
+    chestSkin === 'superman' ? 0.21 : 0.295,
+    chestSkin === 'superman' ? 0.195 : isHulkChest ? 0.134 : 0.112
+  );
+  backLogoPanel.rotation.x = chestSkin === 'superman' ? 0.38 : 0.09;
   spineGroup.add(backLogoPanel);
 
-  const chestLogoPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.125), laFugaMat);
+  const hasUpperCrest =
+    chestSkin === 'spiderman' || chestSkin === 'superman' || chestSkin === 'policia';
+  const chestLogoPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(hasUpperCrest ? 0.165 : 0.21, hasUpperCrest ? 0.095 : 0.125),
+    laFugaMat
+  );
   chestLogoPanel.rotation.order = 'YXZ';
   chestLogoPanel.rotation.y = Math.PI;
   chestLogoPanel.rotation.x = 0.08;
-  chestLogoPanel.position.set(0, 0.295, -0.112);
+  chestLogoPanel.position.set(
+    0,
+    hasUpperCrest ? 0.195 : 0.295,
+    isHulkChest ? -0.132 : -0.112
+  );
   spineGroup.add(chestLogoPanel);
 
-  // Realistic Neck + Sculpted Head (Eyes, Eyebrows, 3D Nose, Lips, Ears, Hair & Cap/Helmet)
+  // Realistic Neck + Sculpted Head (Eyes, Eyebrows, 3D Nose, Lips, Ears, Hair & Cap/Helmet or Skin Headgear)
+  const neckMat =
+    headSkin === 'spiderman'
+      ? new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.68 })
+      : headSkin
+      ? headSkinMat
+      : chestSkin === 'hulk'
+      ? armSkinMat
+      : headSkinMat;
   const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.043, 0.052, 0.115, 14),
-    skinMat
+    new THREE.CylinderGeometry(
+      headSkin === 'hulk' ? 0.056 : 0.043,
+      headSkin === 'hulk' ? 0.068 : 0.052,
+      0.115,
+      14
+    ),
+    neckMat
   );
   neck.position.set(0, 0.478, -0.01);
   neck.rotation.x = 0.24;
@@ -1251,49 +1954,228 @@ export function createBicycleRig(
     faceSkinMat
   );
   cranium.rotation.y = Math.PI / 2;
-  cranium.scale.set(1.03, 1.12, 0.89);
+  cranium.scale.set(
+    headSkin === 'hulk' ? 1.15 : 1.03,
+    headSkin === 'hulk' ? 1.18 : 1.12,
+    headSkin === 'hulk' ? 0.98 : 0.89
+  );
   cranium.castShadow = true;
   headGroup.add(cranium);
 
-  // Sculpted jawline & chin blend
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.058, 16, 12), skinMat);
-  jaw.scale.set(0.84, 0.96, 0.94);
-  jaw.position.set(0, -0.052, -0.02);
-  headGroup.add(jaw);
+  if (headSkin === 'spiderman') {
+    // Raised 3D spider-lenses over mask for sharp side-angle silhouette
+    const eyeRimMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.5 });
+    const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, toneMapped: false });
+    for (const side of [-1, 1] as const) {
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.021, 0.008), eyeRimMat);
+      rim.position.set(side * 0.032, 0.01, -0.078);
+      rim.rotation.z = side * 0.3;
+      rim.rotation.y = -side * 0.28;
+      headGroup.add(rim);
 
-  // 3D Nose bridge & tip
-  const noseBridge = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.007, 0.013, 0.038, 10),
-    skinMat
-  );
-  noseBridge.position.set(0, -0.004, -0.084);
-  noseBridge.rotation.x = -0.34;
-  headGroup.add(noseBridge);
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.013, 0.009), eyeWhiteMat);
+      lens.position.set(side * 0.032, 0.01, -0.08);
+      lens.rotation.z = side * 0.3;
+      lens.rotation.y = -side * 0.28;
+      headGroup.add(lens);
+    }
+  } else {
+    // Sculpted jawline & chin blend
+    const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.058, 16, 12), headSkinMat);
+    jaw.scale.set(
+      headSkin === 'hulk' ? 1.14 : 0.84,
+      headSkin === 'hulk' ? 1.04 : 0.96,
+      headSkin === 'hulk' ? 1.04 : 0.94
+    );
+    jaw.position.set(0, -0.052, -0.02);
+    headGroup.add(jaw);
 
-  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 8), skinMat);
-  noseTip.scale.set(1.05, 0.85, 1.05);
-  noseTip.position.set(0, -0.019, -0.092);
-  headGroup.add(noseTip);
+    // 3D Nose bridge & tip
+    const noseBridge = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.007, 0.013, 0.038, 10),
+      headSkinMat
+    );
+    noseBridge.position.set(0, -0.004, -0.084);
+    noseBridge.rotation.x = -0.34;
+    headGroup.add(noseBridge);
 
-  // 3D Sculpted Ears on both sides
-  for (const side of [-1, 1] as const) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), skinMat);
-    ear.scale.set(0.42, 1.15, 0.72);
-    ear.position.set(side * 0.081, -0.006, 0.006);
-    ear.rotation.y = side * 0.18;
-    headGroup.add(ear);
+    const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 8), headSkinMat);
+    noseTip.scale.set(headSkin === 'hulk' ? 1.35 : 1.05, 0.85, 1.05);
+    noseTip.position.set(0, -0.019, -0.092);
+    headGroup.add(noseTip);
+
+    // 3D Sculpted Ears on both sides
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), headSkinMat);
+      ear.scale.set(0.42, 1.15, 0.72);
+      ear.position.set(side * (headSkin === 'hulk' ? 0.092 : 0.081), -0.006, 0.006);
+      ear.rotation.y = side * 0.18;
+      headGroup.add(ear);
+    }
+
+    // Hair volume at nape & temples
+    const napeHair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.084, 16, 10, 0, Math.PI * 2, 0.15, Math.PI * 0.55),
+      hairMat
+    );
+    napeHair.position.set(0, 0.004, 0.018);
+    napeHair.scale.set(headSkin === 'hulk' ? 1.08 : 0.95, 1.02, 1.02);
+    headGroup.add(napeHair);
   }
 
-  // Hair volume at nape & temples peeking cleanly below cap or helmet
-  const napeHair = new THREE.Mesh(
-    new THREE.SphereGeometry(0.084, 16, 10, 0, Math.PI * 2, 0.15, Math.PI * 0.55),
-    hairMat
-  );
-  napeHair.position.set(0, 0.004, 0.018);
-  napeHair.scale.set(0.95, 1.02, 1.02);
-  headGroup.add(napeHair);
+  if (headSkin === 'spiderman') {
+    // Full-head mask already rendered above
+  } else if (headSkin === 'superman') {
+    // Full swept dark hero hair + iconic S-curl lock across forehead
+    const topHair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.094, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      hairMat
+    );
+    topHair.position.set(0, 0.022, 0.004);
+    topHair.scale.set(0.99, 1.02, 0.96);
+    headGroup.add(topHair);
 
-  if (rider.helmetStyle === 'urban') {
+    const sCurl = new THREE.Mesh(
+      new THREE.TorusGeometry(0.016, 0.0055, 6, 14, Math.PI * 1.25),
+      hairMat
+    );
+    sCurl.position.set(0.008, 0.046, -0.083);
+    sCurl.rotation.z = -0.7;
+    headGroup.add(sCurl);
+  } else if (headSkin === 'hulk') {
+    // Thick fierce green brow ridge + spiky jet-black Hulk hair tufts
+    const browRidge = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.018, 0.026), headSkinMat);
+    browRidge.position.set(0, 0.026, -0.084);
+    headGroup.add(browRidge);
+
+    const spikeOffsets: [number, number, number, number][] = [
+      [0, 0.112, -0.015, 0.2],
+      [-0.042, 0.105, -0.01, 0.3],
+      [0.042, 0.105, -0.01, -0.3],
+      [-0.065, 0.086, 0.012, 0.45],
+      [0.065, 0.086, 0.012, -0.45],
+      [0, 0.102, 0.032, 0],
+    ];
+    for (const [sx, sy, sz, rz] of spikeOffsets) {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.068, 6), hairMat);
+      tuft.position.set(sx, sy, sz);
+      tuft.rotation.z = rz;
+      tuft.rotation.x = -0.15;
+      headGroup.add(tuft);
+    }
+  } else if (headSkin === 'policia') {
+    // Official Navy 8-Point Police Cap + Glossy Black Visor + Gold Shield + Aviator Sunglasses
+    const policeNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.62 });
+    const patentBlackMat = new THREE.MeshStandardMaterial({
+      color: 0x090d14,
+      roughness: 0.18,
+      metalness: 0.25,
+    });
+    const goldBrassMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.85,
+      roughness: 0.22,
+    });
+
+    const capProfile = [
+      new THREE.Vector2(0.096, -0.005),
+      new THREE.Vector2(0.098, 0.028),
+      new THREE.Vector2(0.116, 0.068),
+      new THREE.Vector2(0.112, 0.092),
+      new THREE.Vector2(0.0, 0.098),
+    ];
+    const policeCrown = new THREE.Mesh(new THREE.LatheGeometry(capProfile, 22), policeNavyMat);
+    policeCrown.position.set(0, 0.03, 0.006);
+    policeCrown.rotation.x = -0.08;
+    policeCrown.castShadow = true;
+    headGroup.add(policeCrown);
+
+    const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.099, 0.099, 0.024, 20), patentBlackMat);
+    capBand.position.set(0, 0.044, 0.005);
+    capBand.rotation.x = -0.08;
+    headGroup.add(capBand);
+
+    const visorShape = new THREE.Shape();
+    visorShape.moveTo(-0.088, 0);
+    visorShape.quadraticCurveTo(-0.085, -0.082, 0, -0.095);
+    visorShape.quadraticCurveTo(0.085, -0.082, 0.088, 0);
+    visorShape.closePath();
+    const visorMesh = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(visorShape, {
+        depth: 0.006,
+        bevelEnabled: true,
+        bevelThickness: 0.002,
+        bevelSize: 0.002,
+        bevelSegments: 2,
+      }),
+      patentBlackMat
+    );
+    visorMesh.rotation.x = Math.PI / 2 + 0.14;
+    visorMesh.position.set(0, 0.036, -0.068);
+    headGroup.add(visorMesh);
+
+    const capBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.016, 0.008, 8), goldBrassMat);
+    capBadge.rotation.x = Math.PI / 2 - 0.18;
+    capBadge.position.set(0, 0.075, -0.104);
+    headGroup.add(capBadge);
+
+    // Tactical aviator sunglasses
+    const bridgeBar = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.005, 0.008), goldBrassMat);
+    bridgeBar.position.set(0, 0.012, -0.088);
+    headGroup.add(bridgeBar);
+    for (const side of [-1, 1]) {
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.024, 0.01), patentBlackMat);
+      lens.position.set(side * 0.03, 0.004, -0.088);
+      headGroup.add(lens);
+    }
+  } else if (headSkin === 'vaquero') {
+    // Classic Cowboy Hat (Sombrero Texano) with curved wide brim, pinched crown & leather band
+    const hatSuedeMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+    const hatBandMat = new THREE.MeshStandardMaterial({ color: 0x291509, roughness: 0.55 });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.86,
+      roughness: 0.22,
+    });
+
+    const hatProfile = [
+      new THREE.Vector2(0.095, 0.0),
+      new THREE.Vector2(0.094, 0.03),
+      new THREE.Vector2(0.084, 0.085),
+      new THREE.Vector2(0.066, 0.112),
+      new THREE.Vector2(0.0, 0.104),
+    ];
+    const hatCrown = new THREE.Mesh(new THREE.LatheGeometry(hatProfile, 22), hatSuedeMat);
+    hatCrown.position.set(0, 0.034, 0.006);
+    hatCrown.scale.set(0.96, 1, 1.1);
+    hatCrown.castShadow = true;
+    headGroup.add(hatCrown);
+
+    const hatBand = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.009, 8, 22), hatBandMat);
+    hatBand.rotation.x = Math.PI / 2;
+    hatBand.scale.set(0.98, 1.12, 1);
+    hatBand.position.set(0, 0.044, 0.006);
+    headGroup.add(hatBand);
+
+    const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.188, 0.194, 0.008, 28), hatSuedeMat);
+    hatBrim.scale.set(0.92, 1, 1.12);
+    hatBrim.position.set(0, 0.036, 0.004);
+    hatBrim.rotation.x = -0.06;
+    hatBrim.castShadow = true;
+    headGroup.add(hatBrim);
+
+    // Side curled cowboy brim wings
+    for (const side of [-1, 1]) {
+      const brimCurl = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.009, 0.24), hatSuedeMat);
+      brimCurl.position.set(side * 0.162, 0.048, 0.004);
+      brimCurl.rotation.z = side * 0.38;
+      headGroup.add(brimCurl);
+    }
+
+    const hatBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.022), brassMat);
+    hatBuckle.position.set(-0.095, 0.045, -0.015);
+    headGroup.add(hatBuckle);
+  } else if (rider.helmetStyle === 'urban') {
     // Realistic 6-panel Street Flat-Brim Cap (Gorra Urbana like the reference capture!)
     const capProfile = [
       new THREE.Vector2(0.095, -0.008),
@@ -1398,7 +2280,7 @@ export function createBicycleRig(
     }
   }
 
-  // Articulated Muscular 2-Segment Arms (shoulder -> short-sleeve cuff -> bicep -> forearm -> palm + 4 fingers + thumb)
+  // Articulated Muscular 2-Segment Arms (shoulder -> short/long sleeve -> bicep -> forearm -> palm + 4 fingers + thumb)
   interface ArmStrikeRig {
     side: -1 | 1;
     shoulderPivot: THREE.Group;
@@ -1406,10 +2288,22 @@ export function createBicycleRig(
   }
   const armRigs: ArmStrikeRig[] = [];
 
+  const hasLongSleeves =
+    chestSkin === 'spiderman' || chestSkin === 'superman' || chestSkin === 'policia';
+  const spiderSleeveBlueMat =
+    chestSkin === 'spiderman'
+      ? new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.72 })
+      : jerseyMat;
+  const handMat =
+    chestSkin === 'spiderman'
+      ? new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 })
+      : armSkinMat;
+  const armScale = isHulkChest ? 1.28 : 1.0;
+
   for (const side of [-1, 1] as const) {
     // Shoulder socket matched directly to sculpted torso shoulder edge
     const shoulder = new THREE.Vector3(
-      side * 0.168,
+      side * (isHulkChest ? 0.195 : 0.168),
       0.055 + Math.cos(leanPitch) * 0.375,
       -0.02 - Math.sin(leanPitch) * 0.375
     );
@@ -1417,7 +2311,10 @@ export function createBicycleRig(
     shoulderPivot.position.copy(shoulder);
     riderTorso.add(shoulderPivot);
 
-    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), jerseyMat);
+    const deltoid = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055 * armScale, 14, 10),
+      isHulkChest ? armSkinMat : jerseyMat
+    );
     deltoid.scale.set(0.95, 1.05, 1.0);
     shoulderPivot.add(deltoid);
 
@@ -1443,20 +2340,37 @@ export function createBicycleRig(
       .add(new THREE.Vector3(side * 0.045, -0.068, 0.07));
 
     const relElbow = elbow.clone().sub(shoulder);
-    const relSleeveEnd = new THREE.Vector3().lerpVectors(new THREE.Vector3(0, 0, 0), relElbow, 0.56);
+    const relSleeveEnd = new THREE.Vector3().lerpVectors(
+      new THREE.Vector3(0, 0, 0),
+      relElbow,
+      hasLongSleeves ? 1.0 : chestSkin === 'vaquero' ? 0.65 : 0.56
+    );
 
-    // Draped T-shirt sleeve + cuff edge + muscular bicep/tricep
+    // Draped sleeve + bicep/tricep (or full Hulk bare green arm / hero long sleeves)
+    const upperSleeveMat = isHulkChest ? armSkinMat : jerseyMat;
     const sleeveMesh = makeTaperedSegment(
       new THREE.Vector3(0, 0, 0),
       relSleeveEnd,
-      0.056,
-      0.051,
-      jerseyMat
+      0.056 * armScale,
+      (hasLongSleeves ? 0.043 : 0.051) * armScale,
+      upperSleeveMat
     );
-    const bicepMesh = makeTaperedSegment(relSleeveEnd, relElbow, 0.042, 0.036, skinMat);
-    shoulderPivot.add(sleeveMesh, bicepMesh);
+    shoulderPivot.add(sleeveMesh);
+    if (!hasLongSleeves) {
+      const bicepMesh = makeTaperedSegment(
+        relSleeveEnd,
+        relElbow,
+        0.042 * armScale,
+        0.036 * armScale,
+        armSkinMat
+      );
+      shoulderPivot.add(bicepMesh);
+    }
 
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), skinMat);
+    const elbowJoint = new THREE.Mesh(
+      new THREE.SphereGeometry(0.036 * armScale, 12, 10),
+      hasLongSleeves ? spiderSleeveBlueMat : armSkinMat
+    );
     elbowJoint.position.copy(relElbow);
     shoulderPivot.add(elbowJoint);
 
@@ -1465,12 +2379,13 @@ export function createBicycleRig(
     shoulderPivot.add(forearmPivot);
 
     const relWrist = wrist.clone().sub(elbow);
+    const forearmMat = hasLongSleeves ? spiderSleeveBlueMat : armSkinMat;
     const forearmMesh = makeTaperedSegment(
       new THREE.Vector3(0, 0, 0),
       relWrist,
-      0.038,
-      0.025,
-      skinMat
+      0.038 * armScale,
+      0.025 * armScale,
+      forearmMat
     );
     forearmPivot.add(forearmMesh);
 
@@ -1482,22 +2397,25 @@ export function createBicycleRig(
       headTop.z + gripLocalZ - torsoBaseZ - elbow.z
     );
 
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 10), skinMat);
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.03 * (isHulkChest ? 1.18 : 1), 12, 10), handMat);
     palm.scale.set(1.05, 0.62, 1.12);
     palm.position.set(0, 0.011, 0.012);
     handGroup.add(palm);
 
     // 4 individual fingers wrapped smoothly around the bar grip
-    const fingerGeo = new THREE.CapsuleGeometry(0.0072, 0.024, 4, 6);
+    const fingerGeo = new THREE.CapsuleGeometry(0.0072 * (isHulkChest ? 1.15 : 1), 0.024, 4, 6);
     for (let f = 0; f < 4; f++) {
       const fx = (f - 1.5) * 0.0135;
-      const finger = new THREE.Mesh(fingerGeo, skinMat);
+      const finger = new THREE.Mesh(fingerGeo, handMat);
       finger.position.set(fx, -0.001, -0.017);
       finger.rotation.x = 0.72;
       handGroup.add(finger);
     }
 
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.022, 4, 6), skinMat);
+    const thumb = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.0085 * (isHulkChest ? 1.15 : 1), 0.022, 4, 6),
+      handMat
+    );
     thumb.position.set(-side * 0.026, 0.005, -0.002);
     thumb.rotation.z = side * 0.55;
     thumb.rotation.x = 0.45;
@@ -1509,118 +2427,214 @@ export function createBicycleRig(
   }
 
   // ===========================================================================
-  // ARTICULATED 2-BONE IK LEGS + RELAXED SHORTS + SCULPTED CALVES + SKATE SNEAKERS
+  // ARTICULATED 2-BONE IK LEGS + SHORTS/PANTS + SCULPTED CALVES + SHOES/BOOTS
   // ===========================================================================
   const hipY = saddleY - 0.015;
   const hipZ = 0.27;
   const thighLen = 0.39;
   const shinLen = 0.38;
 
-  // Build realistic skate/BMX sneaker side profile extruded & trimmed with white foxing sole
+  // Build realistic skate/BMX sneaker or boot side profile extruded & trimmed with sole
+  const isBareHulkFeet = shoesSkin === 'hulk';
+  const isTallBoot =
+    shoesSkin === 'superman' ||
+    shoesSkin === 'policia' ||
+    shoesSkin === 'vaquero' ||
+    shoesSkin === 'spiderman';
+
   const sneakerBodyShape = new THREE.Shape();
   sneakerBodyShape.moveTo(0.052, -0.022);
-  sneakerBodyShape.lineTo(-0.145, -0.022);
-  sneakerBodyShape.quadraticCurveTo(-0.16, -0.002, -0.14, 0.014);
+  sneakerBodyShape.lineTo(isBareHulkFeet ? -0.158 : -0.145, -0.022);
+  sneakerBodyShape.quadraticCurveTo(
+    isBareHulkFeet ? -0.175 : -0.16,
+    -0.002,
+    isBareHulkFeet ? -0.15 : -0.14,
+    0.016
+  );
   sneakerBodyShape.lineTo(-0.068, 0.028);
   sneakerBodyShape.lineTo(-0.022, 0.044);
   sneakerBodyShape.lineTo(0.044, 0.036);
   sneakerBodyShape.quadraticCurveTo(0.062, 0.01, 0.052, -0.022);
   const sneakerUpperGeo = new THREE.ExtrudeGeometry(sneakerBodyShape, {
-    depth: 0.072,
+    depth: isBareHulkFeet ? 0.095 : 0.072,
     bevelEnabled: true,
     bevelThickness: 0.007,
     bevelSize: 0.005,
     bevelSegments: 2,
   });
-  sneakerUpperGeo.translate(0, 0, -0.036);
+  sneakerUpperGeo.translate(0, 0, isBareHulkFeet ? -0.0475 : -0.036);
 
   const sneakerSoleShape = new THREE.Shape();
   sneakerSoleShape.moveTo(0.056, -0.044);
-  sneakerSoleShape.lineTo(-0.152, -0.044);
-  sneakerSoleShape.quadraticCurveTo(-0.164, -0.032, -0.152, -0.018);
+  sneakerSoleShape.lineTo(isBareHulkFeet ? -0.162 : -0.152, -0.044);
+  sneakerSoleShape.quadraticCurveTo(
+    isBareHulkFeet ? -0.174 : -0.164,
+    -0.032,
+    isBareHulkFeet ? -0.162 : -0.152,
+    -0.018
+  );
   sneakerSoleShape.lineTo(0.056, -0.018);
   sneakerSoleShape.closePath();
   const sneakerSoleGeo = new THREE.ExtrudeGeometry(sneakerSoleShape, {
-    depth: 0.078,
+    depth: isBareHulkFeet ? 0.098 : 0.078,
     bevelEnabled: true,
     bevelThickness: 0.004,
     bevelSize: 0.004,
     bevelSegments: 2,
   });
-  sneakerSoleGeo.translate(0, 0, -0.039);
+  sneakerSoleGeo.translate(0, 0, isBareHulkFeet ? -0.049 : -0.039);
 
   // Anatomical gastrocnemius calf profile (full upper calf tapering to ankle)
+  const legBulk = legsSkin === 'hulk' ? 1.28 : 1.0;
   const calfProfile = [
-    new THREE.Vector2(0.03, -shinLen),
-    new THREE.Vector2(0.032, -shinLen * 0.78),
-    new THREE.Vector2(0.046, -shinLen * 0.44),
-    new THREE.Vector2(0.051, -shinLen * 0.28),
-    new THREE.Vector2(0.045, -shinLen * 0.1),
-    new THREE.Vector2(0.042, 0),
+    new THREE.Vector2(0.03 * legBulk, -shinLen),
+    new THREE.Vector2(0.032 * legBulk, -shinLen * 0.78),
+    new THREE.Vector2(0.046 * legBulk, -shinLen * 0.44),
+    new THREE.Vector2(0.051 * legBulk, -shinLen * 0.28),
+    new THREE.Vector2(0.045 * legBulk, -shinLen * 0.1),
+    new THREE.Vector2(0.042 * legBulk, 0),
   ];
   const calfLatheGeo = new THREE.LatheGeometry(calfProfile, 14);
+
+  const hasFullPants =
+    legsSkin === 'spiderman' ||
+    legsSkin === 'superman' ||
+    legsSkin === 'policia' ||
+    legsSkin === 'vaquero';
+
+  const bootShaftMat =
+    shoesSkin === 'vaquero'
+      ? new THREE.MeshStandardMaterial({ color: 0x5c210e, roughness: 0.56 })
+      : shoeMat;
+  const bootTrimMat =
+    shoesSkin === 'superman'
+      ? new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.5, roughness: 0.3 })
+      : shoesSkin === 'spiderman'
+      ? new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.6 })
+      : shoesSkin === 'policia' || shoesSkin === 'vaquero'
+      ? new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 })
+      : shoeSoleMat;
 
   const buildLegRig = (sideX: number) => {
     const thighGroup = new THREE.Group();
     thighGroup.position.set(sideX, hipY, hipZ);
     riderRoot.add(thighGroup);
 
-    // Relaxed-fit athletic shorts leg (wider cuff like street/enduro shorts)
+    const upperLegMat = shortsMat;
+    const lowerLegMat = hasFullPants ? shortsMat : legSkinMat;
+
+    // Upper thigh (shorts or full pants)
     const shortsLeg = makeTaperedSegment(
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, -thighLen * 0.72, 0),
-      0.072,
-      0.066,
-      shortsMat,
+      new THREE.Vector3(0, -thighLen * (hasFullPants ? 0.96 : 0.72), 0),
+      0.072 * legBulk,
+      (hasFullPants ? 0.052 : 0.066) * legBulk,
+      upperLegMat,
       true
     );
     const lowerThigh = makeTaperedSegment(
       new THREE.Vector3(0, -thighLen * 0.68, 0),
       new THREE.Vector3(0, -thighLen, 0),
-      0.052,
-      0.043,
-      skinMat
+      0.052 * legBulk,
+      0.043 * legBulk,
+      lowerLegMat
     );
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), skinMat);
+    const knee = new THREE.Mesh(
+      new THREE.SphereGeometry(0.044 * legBulk, 12, 10),
+      lowerLegMat
+    );
     knee.scale.set(0.95, 1.0, 1.06);
     knee.position.set(0, -thighLen, -0.005);
     thighGroup.add(shortsLeg, lowerThigh, knee);
+
+    if (legsSkin === 'spiderman') {
+      const redStripe = makeTaperedSegment(
+        new THREE.Vector3(Math.sign(sideX) * 0.052, -0.04, 0),
+        new THREE.Vector3(Math.sign(sideX) * 0.046, -thighLen * 0.85, 0),
+        0.015,
+        0.012,
+        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 }),
+        false
+      );
+      thighGroup.add(redStripe);
+    }
 
     const shinGroup = new THREE.Group();
     shinGroup.position.set(0, -thighLen, 0);
     thighGroup.add(shinGroup);
 
-    const calf = new THREE.Mesh(calfLatheGeo, skinMat);
+    const calf = new THREE.Mesh(calfLatheGeo, lowerLegMat);
     calf.castShadow = true;
+    shinGroup.add(calf);
 
-    const sock = makeTaperedSegment(
-      new THREE.Vector3(0, -shinLen * 0.78, 0),
-      new THREE.Vector3(0, -shinLen, 0),
-      0.033,
-      0.031,
-      shoeSoleMat,
-      false
-    );
+    if (isTallBoot) {
+      // Mid-calf boot shaft covering lower shin cleanly
+      const bootShaft = makeTaperedSegment(
+        new THREE.Vector3(0, -shinLen * 0.42, 0),
+        new THREE.Vector3(0, -shinLen, 0),
+        0.052,
+        0.036,
+        bootShaftMat,
+        true
+      );
+      const bootCollar = new THREE.Mesh(
+        new THREE.TorusGeometry(0.052, 0.008, 8, 16),
+        bootTrimMat
+      );
+      bootCollar.rotation.x = Math.PI / 2;
+      bootCollar.position.set(0, -shinLen * 0.42, 0);
+      shinGroup.add(bootShaft, bootCollar);
+    } else if (!isBareHulkFeet) {
+      const sock = makeTaperedSegment(
+        new THREE.Vector3(0, -shinLen * 0.78, 0),
+        new THREE.Vector3(0, -shinLen, 0),
+        0.033 * legBulk,
+        0.031 * legBulk,
+        shoeSoleMat,
+        false
+      );
+      shinGroup.add(sock);
+    }
 
     const ankleGroup = new THREE.Group();
     ankleGroup.position.set(0, -shinLen, 0);
 
-    const sneakerUpper = new THREE.Mesh(sneakerUpperGeo, shoeMat);
+    const sneakerUpper = new THREE.Mesh(
+      sneakerUpperGeo,
+      isBareHulkFeet ? footSkinMat : shoeMat
+    );
     sneakerUpper.rotation.y = -Math.PI / 2;
     sneakerUpper.castShadow = true;
 
     const sneakerSole = new THREE.Mesh(sneakerSoleGeo, shoeSoleMat);
     sneakerSole.rotation.y = -Math.PI / 2;
+    ankleGroup.add(sneakerUpper, sneakerSole);
 
-    // White shoelace bars on top of sneaker vamp
-    for (let l = 0; l < 3; l++) {
-      const lace = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.008, 0.01), shoeSoleMat);
-      lace.position.set(0, 0.025 + l * 0.006, -0.088 + l * 0.02);
-      ankleGroup.add(lace);
+    if (isBareHulkFeet) {
+      // 5 sculpted gamma-green toes on bare Hulk foot
+      for (let t = 0; t < 5; t++) {
+        const tx = (t - 2) * 0.017;
+        const toe = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), footSkinMat);
+        toe.position.set(tx, -0.01, -0.165);
+        toe.scale.set(0.85, 0.85, 1.35);
+        ankleGroup.add(toe);
+      }
+    } else if (!isTallBoot) {
+      // White shoelace bars on top of sneaker vamp
+      for (let l = 0; l < 3; l++) {
+        const lace = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.008, 0.01), shoeSoleMat);
+        lace.position.set(0, 0.025 + l * 0.006, -0.088 + l * 0.02);
+        ankleGroup.add(lace);
+      }
+    } else if (shoesSkin === 'vaquero') {
+      // Cowboy boot heel spur & brass rowel
+      const spurRing = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.003, 6, 12), bootTrimMat);
+      spurRing.rotation.y = Math.PI / 2;
+      spurRing.position.set(0, -0.012, 0.068);
+      ankleGroup.add(spurRing);
     }
 
-    ankleGroup.add(sneakerUpper, sneakerSole);
-    shinGroup.add(calf, sock, ankleGroup);
+    shinGroup.add(ankleGroup);
 
     return { thighGroup, shinGroup, ankleGroup };
   };

@@ -3,6 +3,7 @@ import {
   Bike,
   Check,
   Coins,
+  Flame,
   Lock,
   LogIn,
   Plus,
@@ -13,14 +14,22 @@ import {
 } from 'lucide-react';
 import {
   BIKE_MODELS,
+  CHARACTER_SKIN_SETS,
   FORK_OPTIONS,
   HANDLEBAR_OPTIONS,
   PAINT_FINISHES,
   RIDER_PRESETS,
+  sanitizePersistedLoadout,
   WHEEL_OPTIONS,
+  type CharacterSkinPart,
+  type CharacterSkinSetId,
   type PlayerLoadout,
 } from '../types/customization';
-import type { UserProfileDoc } from '../types/multiplayer';
+import {
+  DAILY_STREAK_REWARDS,
+  type UnlockedSkinPartKey,
+  type UserProfileDoc,
+} from '../types/multiplayer';
 import type { ShopCategory } from '../services/gameStore';
 import { LoadoutPreview3D, type PreviewFocusZone } from './LoadoutPreview3D';
 
@@ -46,6 +55,7 @@ interface ModificationsModalProps {
     nextLoadout: PlayerLoadout
   ) => void;
   onSaveCustomName: (rawName: string) => Promise<boolean>;
+  onOpenDailyStreak?: () => void;
 }
 
 export const ModificationsModal: React.FC<ModificationsModalProps> = ({
@@ -63,6 +73,7 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
   onEquipLoadout,
   onPurchaseItem,
   onSaveCustomName,
+  onOpenDailyStreak,
 }) => {
   const [activeTab, setActiveTab] = useState<ModsTab>('rider');
   const [focusZone, setFocusZone] = useState<PreviewFocusZone>('rider');
@@ -92,17 +103,156 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
   const selectedPaint =
     PAINT_FINISHES.find((p) => p.id === previewLoadout.paintId) ?? PAINT_FINISHES[0];
 
+  const unlockedSkinParts: UnlockedSkinPartKey[] = profile?.unlockedSkinParts ?? [];
+
+  const isSkinPartUnlocked = (
+    skinId: CharacterSkinSetId | undefined,
+    part: CharacterSkinPart
+  ): boolean => {
+    if (!skinId || skinId !== 'vaquero') return false;
+    return unlockedSkinParts.includes(`vaquero:${part}` as UnlockedSkinPartKey);
+  };
+
+  const isFullSkinSetUnlocked = (skinId: CharacterSkinSetId): boolean =>
+    (['head', 'chest', 'legs', 'shoes'] as CharacterSkinPart[]).every((p) =>
+      isSkinPartUnlocked(skinId, p)
+    );
+
+  const skinPartKeys: {
+    part: CharacterSkinPart;
+    field: keyof Pick<PlayerLoadout, 'headSkinId' | 'chestSkinId' | 'legsSkinId' | 'shoesSkinId'>;
+    label: string;
+  }[] = [
+    { part: 'head', field: 'headSkinId', label: 'Cabeza' },
+    { part: 'chest', field: 'chestSkinId', label: 'Pecho' },
+    { part: 'legs', field: 'legsSkinId', label: 'Pantalones' },
+    { part: 'shoes', field: 'shoesSkinId', label: 'Zapatos' },
+  ];
+
+  const hasLockedModularPreview = skinPartKeys.some(({ part, field }) => {
+    const skinId = previewLoadout[field];
+    return Boolean(skinId && !isSkinPartUnlocked(skinId, part));
+  });
+
+  const hasVaqueroLockedPreview = skinPartKeys.some(({ part, field }) => {
+    const skinId = previewLoadout[field];
+    return skinId === 'vaquero' && !isSkinPartUnlocked('vaquero', part);
+  });
+
   const hasUnownedPreview =
     !unlockedRiders.includes(previewLoadout.riderId) ||
     !unlockedBikes.includes(previewLoadout.bikeModelId) ||
     !unlockedPaints.includes(previewLoadout.paintId) ||
     !unlockedWheels.includes(previewLoadout.wheelId) ||
     !unlockedHandlebars.includes(previewLoadout.handlebarId) ||
-    !unlockedForks.includes(previewLoadout.forkId);
+    !unlockedForks.includes(previewLoadout.forkId) ||
+    hasLockedModularPreview;
 
   const speedStat = Math.min(100, Math.round(selectedBike.speedBonus * 80));
   const climbStat = Math.min(100, Math.round(selectedBike.climbBonus * 82));
   const gripStat = Math.min(100, Math.round(selectedWheel.gripBonus * 84));
+
+  const hasActiveModularSkin = Boolean(
+    previewLoadout.headSkinId ||
+      previewLoadout.chestSkinId ||
+      previewLoadout.legsSkinId ||
+      previewLoadout.shoesSkinId
+  );
+
+  const hasEquippedModularSkin = Boolean(
+    equippedLoadout.headSkinId ||
+      equippedLoadout.chestSkinId ||
+      equippedLoadout.legsSkinId ||
+      equippedLoadout.shoesSkinId
+  );
+
+  const activeFullSkinSet =
+    hasActiveModularSkin &&
+    previewLoadout.headSkinId &&
+    previewLoadout.headSkinId === previewLoadout.chestSkinId &&
+    previewLoadout.headSkinId === previewLoadout.legsSkinId &&
+    previewLoadout.headSkinId === previewLoadout.shoesSkinId
+      ? CHARACTER_SKIN_SETS.find((s) => s.id === previewLoadout.headSkinId)
+      : null;
+
+  const clearModularSkins = () => {
+    const { headSkinId: _h, chestSkinId: _c, legsSkinId: _l, shoesSkinId: _s, ...base } =
+      previewLoadout;
+    void _h;
+    void _c;
+    void _l;
+    void _s;
+    onPreviewLoadout(base);
+    if (hasEquippedModularSkin) {
+      const {
+        headSkinId: _eh,
+        chestSkinId: _ec,
+        legsSkinId: _el,
+        shoesSkinId: _es,
+        ...equippedBase
+      } = equippedLoadout;
+      void _eh;
+      void _ec;
+      void _el;
+      void _es;
+      onEquipLoadout(equippedBase);
+    }
+  };
+
+  const toggleSkinSet = (skinId: CharacterSkinSetId) => {
+    setFocusZone('rider');
+    if (activeFullSkinSet?.id === skinId) {
+      clearModularSkins();
+      return;
+    }
+    const nextPreview: PlayerLoadout = {
+      ...previewLoadout,
+      headSkinId: skinId,
+      chestSkinId: skinId,
+      legsSkinId: skinId,
+      shoesSkinId: skinId,
+    };
+    onPreviewLoadout(nextPreview);
+
+    if (skinId === 'vaquero' && isFullSkinSetUnlocked('vaquero')) {
+      const nextEquipped = sanitizePersistedLoadout(
+        {
+          ...equippedLoadout,
+          headSkinId: 'vaquero',
+          chestSkinId: 'vaquero',
+          legsSkinId: 'vaquero',
+          shoesSkinId: 'vaquero',
+        },
+        unlockedSkinParts
+      );
+      onEquipLoadout(nextEquipped);
+    }
+  };
+
+  const toggleSkinPart = (
+    part: CharacterSkinPart,
+    field: 'headSkinId' | 'chestSkinId' | 'legsSkinId' | 'shoesSkinId',
+    skinId: CharacterSkinSetId
+  ) => {
+    setFocusZone('rider');
+    const nextPreview = { ...previewLoadout };
+    if (nextPreview[field] === skinId) {
+      delete nextPreview[field];
+    } else {
+      nextPreview[field] = skinId;
+    }
+    onPreviewLoadout(nextPreview);
+
+    if (isSkinPartUnlocked(skinId, part)) {
+      const nextEquipped = { ...equippedLoadout };
+      if (nextEquipped[field] === skinId) {
+        delete nextEquipped[field];
+      } else {
+        nextEquipped[field] = skinId;
+      }
+      onEquipLoadout(sanitizePersistedLoadout(nextEquipped, unlockedSkinParts));
+    }
+  };
 
   const handleClose = () => {
     onPreviewLoadout(equippedLoadout);
@@ -169,8 +319,27 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
               focusZone={focusZone}
               onFocusZoneChange={setFocusZone}
               hasUnownedPreview={hasUnownedPreview}
-              comingSoon={Boolean(selectedBike.comingSoon)}
-              previewSummary={`${selectedRider.name} · ${selectedBike.name} (${selectedPaint.name})`}
+              comingSoon={Boolean(selectedBike.comingSoon || hasLockedModularPreview)}
+              comingSoonLabel={
+                selectedBike.comingSoon
+                  ? 'Edición PRO · Próximamente'
+                  : hasVaqueroLockedPreview
+                  ? 'Racha Diaria · Vista Previa'
+                  : 'Skin por Partes · Próximamente'
+              }
+              previewSummary={
+                activeFullSkinSet
+                  ? isFullSkinSetUnlocked(activeFullSkinSet.id)
+                    ? `${activeFullSkinSet.name} (Equipada) · ${selectedBike.name}`
+                    : activeFullSkinSet.unlockSource === 'streak'
+                    ? `${activeFullSkinSet.name} (Racha Diaria) · ${selectedBike.name}`
+                    : `${activeFullSkinSet.name} (Próximamente) · ${selectedBike.name}`
+                  : hasActiveModularSkin
+                  ? hasLockedModularPreview
+                    ? `${selectedRider.name} · Mix Skins (Vista Previa)`
+                    : `${selectedRider.name} · Vaquero (${unlockedSkinParts.length}/4)`
+                  : `${selectedRider.name} · ${selectedBike.name} (${selectedPaint.name})`
+              }
             />
           </div>
 
@@ -401,6 +570,190 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                   </div>
                 );
               })}
+
+              {/* Modular 4-Part Character Skins (Vaquero unlocks via Daily Streak; others Próximamente) */}
+              <div className="pt-3 mt-2 border-t border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-white">
+                        Skins por Partes (4 Piezas)
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold flex items-center gap-1">
+                        <Flame className="w-2.5 h-2.5" />
+                        Vaquero en Racha 24h
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Desbloquea las piezas de Vaquero con la Racha Diaria o previsualiza los próximos héroes en 3D
+                    </p>
+                  </div>
+                  {(hasActiveModularSkin || hasEquippedModularSkin) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusZone('rider');
+                        clearModularSkins();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-semibold text-slate-200 shrink-0"
+                    >
+                      Quitar Skin
+                    </button>
+                  )}
+                </div>
+
+                {CHARACTER_SKIN_SETS.map((skinSet) => {
+                  const isStreakSet = skinSet.unlockSource === 'streak';
+                  const isFullPreview = activeFullSkinSet?.id === skinSet.id;
+                  const isFullUnlocked = isFullSkinSetUnlocked(skinSet.id);
+                  const isFullEquipped =
+                    isFullUnlocked &&
+                    equippedLoadout.headSkinId === skinSet.id &&
+                    equippedLoadout.chestSkinId === skinSet.id &&
+                    equippedLoadout.legsSkinId === skinSet.id &&
+                    equippedLoadout.shoesSkinId === skinSet.id;
+                  const unlockedCount = skinPartKeys.filter(({ part }) =>
+                    isSkinPartUnlocked(skinSet.id, part)
+                  ).length;
+                  const activeCount = skinPartKeys.filter(
+                    ({ field }) => previewLoadout[field] === skinSet.id
+                  ).length;
+
+                  return (
+                    <div
+                      key={skinSet.id}
+                      className={`p-3 rounded-xl border transition-colors space-y-2.5 ${
+                        isFullEquipped
+                          ? 'bg-emerald-500/10 border-emerald-400/70'
+                          : isFullPreview
+                          ? 'bg-slate-800/95 border-amber-400/75'
+                          : activeCount > 0
+                          ? 'bg-slate-900/90 border-sky-400/55'
+                          : 'bg-slate-950/85 border-white/10 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-4 h-4 rounded-full shrink-0 border border-white/40"
+                            style={{
+                              background: `linear-gradient(135deg, ${skinSet.primaryHex} 50%, ${skinSet.secondaryHex} 50%)`,
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-white truncate">
+                                {skinSet.name}
+                              </span>
+                              {isStreakSet ? (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                    isFullUnlocked
+                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                                      : 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                                  }`}
+                                >
+                                  Racha Diaria ({unlockedCount}/4)
+                                </span>
+                              ) : (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border bg-gradient-to-r ${skinSet.badgeColor}`}
+                                >
+                                  Próximamente
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-400 leading-snug">
+                              {skinSet.tagline}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isStreakSet && !isFullUnlocked && onOpenDailyStreak && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenDailyStreak();
+                              }}
+                              className="px-2 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[11px] font-bold flex items-center gap-1"
+                            >
+                              <Flame className="w-3 h-3" />
+                              Racha
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleSkinSet(skinSet.id)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 transition-colors ${
+                              isFullEquipped
+                                ? 'bg-emerald-500 text-slate-950'
+                                : isFullPreview
+                                ? 'bg-amber-500 text-slate-950'
+                                : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-400/40'
+                            }`}
+                          >
+                            {isFullEquipped
+                              ? 'Equipada'
+                              : isFullUnlocked
+                              ? 'Equipar Set'
+                              : isFullPreview
+                              ? 'Viendo Set'
+                              : 'Set Completo'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {skinPartKeys.map(({ part, field, label }) => {
+                          const partUnlocked = isSkinPartUnlocked(skinSet.id, part);
+                          const partEquipped = partUnlocked && equippedLoadout[field] === skinSet.id;
+                          const partPreview = previewLoadout[field] === skinSet.id;
+                          const unlockDay = isStreakSet
+                            ? DAILY_STREAK_REWARDS.find(
+                                (r) => r.skinPart === `vaquero:${part}`
+                              )?.day
+                            : undefined;
+
+                          return (
+                            <button
+                              key={part}
+                              type="button"
+                              onClick={() => toggleSkinPart(part, field, skinSet.id)}
+                              className={`px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                                partEquipped
+                                  ? 'bg-emerald-500/20 border-emerald-400 text-white'
+                                  : partPreview
+                                  ? 'bg-sky-500/20 border-sky-400 text-white'
+                                  : partUnlocked
+                                  ? 'bg-slate-900/95 hover:bg-slate-800 border-emerald-400/40 text-slate-200'
+                                  : 'bg-slate-900/80 hover:bg-slate-800 border-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 text-[9px] uppercase tracking-wider font-bold">
+                                <span className="text-slate-400">{label}</span>
+                                {partEquipped ? (
+                                  <span className="text-emerald-300">Activa</span>
+                                ) : partUnlocked ? (
+                                  <span className="text-emerald-300">Usar</span>
+                                ) : unlockDay ? (
+                                  <span className="text-amber-300">Día {unlockDay}</span>
+                                ) : (
+                                  <Lock className="w-2.5 h-2.5 text-slate-500" />
+                                )}
+                              </div>
+                              <div className="text-[11px] font-semibold truncate mt-0.5">
+                                {skinSet.partLabels[part]}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

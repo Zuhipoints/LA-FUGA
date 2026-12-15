@@ -3,6 +3,7 @@ import {
   Coins,
   Eye,
   EyeOff,
+  Flame,
   Lock,
   LogIn,
   LogOut,
@@ -32,6 +33,7 @@ import type {
   UserProfileDoc,
 } from '../types/multiplayer';
 import { MultiplayerLobbySection } from './MultiplayerLobbySection';
+import type { DailyStreakStatus } from '../services/gameStore';
 
 interface MainMenuOverlayProps {
   city: CityWorldData;
@@ -65,6 +67,8 @@ interface MainMenuOverlayProps {
   onLeaveRoom: () => void;
   onOpenCoinShop: () => void;
   onOpenMods: () => void;
+  streakStatus: DailyStreakStatus;
+  onOpenDailyStreak: () => void;
 }
 
 type MenuTab = 'play' | 'ranking';
@@ -108,6 +112,8 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
   onLeaveRoom,
   onOpenCoinShop,
   onOpenMods,
+  streakStatus,
+  onOpenDailyStreak,
 }) => {
   const [activeTab, setActiveTab] = useState<MenuTab>('play');
 
@@ -185,27 +191,55 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                   </button>
                 </div>
 
-                {isAuthenticated ? (
+                <div className="flex items-center gap-1.5 flex-wrap justify-end">
                   <button
                     type="button"
-                    onClick={onSignOut}
-                    className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
-                    title="Cerrar sesión"
+                    onClick={onOpenDailyStreak}
+                    className={`relative px-2 py-1 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap border ${
+                      isAuthenticated && streakStatus.canClaimNow
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-300 shadow-md shadow-amber-500/20'
+                        : 'bg-slate-800/90 hover:bg-slate-700 text-amber-300 border-amber-400/40'
+                    }`}
+                    title="Ver racha diaria cada 24 horas y Skin Vaquero"
                   >
-                    <span className="max-w-[130px] truncate">{userDisplayName || 'Cuenta'}</span>
-                    <LogOut className="w-3 h-3" />
+                    <Flame className="w-3 h-3 shrink-0" />
+                    <span>
+                      {isAuthenticated
+                        ? streakStatus.canClaimNow
+                          ? `Racha Día ${streakStatus.nextDay}`
+                          : `Racha ${streakStatus.currentStreak}/7`
+                        : 'Racha 24h'}
+                    </span>
+                    {isAuthenticated && streakStatus.canClaimNow && (
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"
+                      />
+                    )}
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onSignIn}
-                    disabled={busy}
-                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/15 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-colors"
-                  >
-                    <LogIn className="w-3 h-3 text-amber-400" />
-                    Entrar
-                  </button>
-                )}
+
+                  {isAuthenticated ? (
+                    <button
+                      type="button"
+                      onClick={onSignOut}
+                      className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
+                      title="Cerrar sesión"
+                    >
+                      <span className="max-w-[100px] truncate">{userDisplayName || 'Cuenta'}</span>
+                      <LogOut className="w-3 h-3" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onSignIn}
+                      disabled={busy}
+                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/15 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                    >
+                      <LogIn className="w-3 h-3 text-amber-400" />
+                      Entrar
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>

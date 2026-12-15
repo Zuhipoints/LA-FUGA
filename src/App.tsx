@@ -25,6 +25,7 @@ import {
 import { BikeAudioEngine } from './audio/bikeAudio';
 import { BikeWorldCanvas } from './components/BikeWorldCanvas';
 import { CoinShopModal } from './components/CoinShopModal';
+import { DailyStreakModal } from './components/DailyStreakModal';
 import { MainMenuOverlay } from './components/MainMenuOverlay';
 import { Minimap } from './components/Minimap';
 import { ModificationsModal } from './components/ModificationsModal';
@@ -33,9 +34,11 @@ import type { BikeInputState } from './physics/bikePhysics';
 import {
   abandonMultiplayerMatch,
   approvePagoMovilRequest,
+  claimDailyStreakReward,
   claimMultiplayerPrize,
   claimOrReleaseCustomName,
   clearUserActiveMatch,
+  computeDailyStreakStatus,
   computeRandomizedSlotMap,
   createAndJoinMatchRoom,
   ensureUserProfile,
@@ -60,6 +63,7 @@ import {
   subscribeUserPagoMovilRequests,
   subscribeWaitingMatches,
   syncPlayerTelemetry,
+  type DailyStreakClaimResult,
   type ShopCategory,
 } from './services/gameStore';
 import type {
@@ -69,7 +73,12 @@ import type {
   GameMode,
   TimeOfDay,
 } from './types/city';
-import { BIKE_MODELS, DEFAULT_LOADOUT, type PlayerLoadout } from './types/customization';
+import {
+  BIKE_MODELS,
+  DEFAULT_LOADOUT,
+  sanitizePersistedLoadout,
+  type PlayerLoadout,
+} from './types/customization';
 import {
   ADMIN_VALIDATOR_EMAIL,
   getPrizeForPlacement,
@@ -93,10 +102,13 @@ function loadSavedLoadout(): PlayerLoadout {
     const raw = localStorage.getItem(LOADOUT_STORAGE_KEY);
     if (!raw) return DEFAULT_LOADOUT;
     const parsed = JSON.parse(raw) as Partial<PlayerLoadout>;
-    return {
-      ...DEFAULT_LOADOUT,
-      ...parsed,
-    };
+    return sanitizePersistedLoadout(
+      {
+        ...DEFAULT_LOADOUT,
+        ...parsed,
+      },
+      []
+    );
   } catch {
     return DEFAULT_LOADOUT;
   }
@@ -132,9 +144,13 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
 
-  // Modes, Coin Shop, Modifications, Leaderboard & Countdown State
+  // Modes, Coin Shop, Daily Streak, Modifications, Leaderboard & Countdown State
   const [coinShopOpen, setCoinShopOpen] = useState(false);
   const [modsModalOpen, setModsModalOpen] = useState(false);
+  const [streakModalOpen, setStreakModalOpen] = useState(false);
+  const [streakNowMs, setStreakNowMs] = useState(() => Date.now());
+  const [lastStreakClaimResult, setLastStreakClaimResult] =
+    useState<DailyStreakClaimResult | null>(null);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntryDoc[]>([]);
   const [userPagoMovilRequests, setUserPagoMovilRequests] = useState<PagoMovilRequestDoc[]>([]);
   const [adminPendingPagoMovil, setAdminPendingPagoMovil] = useState<PagoMovilRequestDoc[]>([]);
@@ -186,6 +202,9 @@ export default function App() {
         setActiveMatchId(null);
         setActiveMatch(null);
         setMatchPlayers([]);
+        setLastStreakClaimResult(null);
+        setEquippedLoadout((prev) => sanitizePersistedLoadout(prev, []));
+        setPreviewLoadout((prev) => sanitizePersistedLoadout(prev, []));
       }
     });
     return unsub;
@@ -200,9 +219,13 @@ export default function App() {
     ensureUserProfile(authUser)
       .then((initial) => {
         if (cancelled) return;
+        const cleanInitial = sanitizePersistedLoadout(
+          initial.loadout,
+          initial.unlockedSkinParts ?? []
+        );
         setProfile(initial);
-        setEquippedLoadout(initial.loadout);
-        setPreviewLoadout(initial.loadout);
+        setEquippedLoadout(cleanInitial);
+        setPreviewLoadout(cleanInitial);
         if (initial.activeMatchId) {
           setActiveMatchId(initial.activeMatchId);
           setPlayMode('multiplayer');
@@ -211,8 +234,12 @@ export default function App() {
           authUser.uid,
           (next) => {
             if (next) {
+              const cleanNext = sanitizePersistedLoadout(
+                next.loadout,
+                next.unlockedSkinParts ?? []
+              );
               setProfile(next);
-              setEquippedLoadout(next.loadout);
+              setEquippedLoadout(cleanNext);
             }
           },
           (errMsg) => setUiError(errMsg)
@@ -238,6 +265,22 @@ export default function App() {
     }
     return subscribeTopLeaderboard(setLeaderboardEntries);
   }, [authReady, authUser]);
+
+  const streakStatus = useMemo(
+    () => computeDailyStreakStatus(profile, streakNowMs),
+    [profile, streakNowMs]
+  );
+
+  // Tick menu clock once per second only while viewing the streak modal or waiting on a 24h cooldown
+  useEffect(() => {
+    if (!inMenu) return;
+    if (!streakModalOpen && (!authUser || streakStatus.canClaimNow)) return;
+    setStreakNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setStreakNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [inMenu, streakModalOpen, authUser, streakStatus.canClaimNow]);
 
   const isAdminValidator = Boolean(
     authUser?.emailVerified && authUser.email?.toLowerCase() === ADMIN_VALIDATOR_EMAIL
@@ -382,18 +425,19 @@ export default function App() {
     (next: PlayerLoadout) => {
       if (activeMatchId || !inMenu) return;
       if (BIKE_MODELS.find((b) => b.id === next.bikeModelId)?.comingSoon) return;
-      setEquippedLoadout(next);
-      setPreviewLoadout(next);
+      const sanitized = sanitizePersistedLoadout(next, profile?.unlockedSkinParts ?? []);
+      setEquippedLoadout(sanitized);
+      setPreviewLoadout(sanitized);
       try {
-        localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(sanitized));
       } catch {
         // Ignore storage quota errors
       }
       if (authUser) {
-        void saveUserLoadout(authUser.uid, next);
+        void saveUserLoadout(authUser.uid, sanitized);
       }
     },
-    [activeMatchId, inMenu, authUser]
+    [activeMatchId, inMenu, authUser, profile?.unlockedSkinParts]
   );
 
   const handlePurchaseItem = useCallback(
@@ -407,20 +451,43 @@ export default function App() {
       if (category === 'bike' && BIKE_MODELS.find((b) => b.id === itemId)?.comingSoon) {
         return;
       }
+      const sanitized = sanitizePersistedLoadout(nextLoadout, profile?.unlockedSkinParts ?? []);
       setBusy(true);
       setUiError(null);
       try {
-        await purchaseShopItem(authUser.uid, category, itemId, priceCoins, nextLoadout);
-        setEquippedLoadout(nextLoadout);
-        setPreviewLoadout(nextLoadout);
+        await purchaseShopItem(authUser.uid, category, itemId, priceCoins, sanitized);
+        setEquippedLoadout(sanitized);
+        setPreviewLoadout(sanitized);
       } catch (err) {
         setUiError(err instanceof Error ? err.message : 'No se pudo completar la compra.');
       } finally {
         setBusy(false);
       }
     },
-    [authUser, activeMatchId, inMenu]
+    [authUser, activeMatchId, inMenu, profile?.unlockedSkinParts]
   );
+
+  const handleClaimDailyStreak = useCallback(async () => {
+    if (!authUser) return;
+    setBusy(true);
+    setUiError(null);
+    try {
+      const result = await claimDailyStreakReward(authUser.uid);
+      setLastStreakClaimResult(result);
+      setStreakNowMs(Date.now());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo reclamar el premio diario.';
+      if (msg.includes('Missing or insufficient permissions')) {
+        setUiError(
+          'Faltan unos segundos en el reloj del servidor para completar las 24 horas. Intenta de nuevo en un momento.'
+        );
+      } else {
+        setUiError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [authUser]);
 
   const handleSubmitPagoMovil = useCallback(
     async (payload: {
@@ -532,6 +599,8 @@ export default function App() {
     setActiveMatch(null);
     setCoinShopOpen(false);
     setModsModalOpen(false);
+    setStreakModalOpen(false);
+    setLastStreakClaimResult(null);
     await signOutUser();
   }, [activeMatchId, activeMatch?.status, authUser]);
 
@@ -1250,6 +1319,13 @@ export default function App() {
             setPreviewLoadout(equippedLoadout);
             setModsModalOpen(true);
           }}
+          streakStatus={streakStatus}
+          onOpenDailyStreak={() => {
+            setUiError(null);
+            setLastStreakClaimResult(null);
+            setStreakNowMs(Date.now());
+            setStreakModalOpen(true);
+          }}
         />
       )}
 
@@ -1262,7 +1338,10 @@ export default function App() {
         profile={profile}
         busy={busy}
         errorMsg={uiError}
-        onClose={() => setModsModalOpen(false)}
+        onClose={() => {
+          setPreviewLoadout(equippedLoadout);
+          setModsModalOpen(false);
+        }}
         onSignIn={handleSignIn}
         onOpenCoinShop={() => {
           setUiError(null);
@@ -1272,6 +1351,32 @@ export default function App() {
         onEquipLoadout={handleEquipLoadout}
         onPurchaseItem={handlePurchaseItem}
         onSaveCustomName={handleSaveCustomName}
+        onOpenDailyStreak={() => {
+          setUiError(null);
+          setLastStreakClaimResult(null);
+          setStreakNowMs(Date.now());
+          setStreakModalOpen(true);
+        }}
+      />
+
+      {/* Separate Daily Streak Modal (24h Coins + Vaquero 4-Part Skin) */}
+      <DailyStreakModal
+        open={inMenu && streakModalOpen}
+        isAuthenticated={Boolean(authUser)}
+        coins={profile?.coins ?? 0}
+        streakStatus={streakStatus}
+        lastClaimResult={lastStreakClaimResult}
+        busy={busy}
+        errorMsg={uiError}
+        onClose={() => setStreakModalOpen(false)}
+        onSignIn={handleSignIn}
+        onClaimReward={handleClaimDailyStreak}
+        onOpenMods={() => {
+          if (activeMatch) return;
+          setUiError(null);
+          setPreviewLoadout(equippedLoadout);
+          setModsModalOpen(true);
+        }}
       />
 
       {/* Separate Coin Store Modal (PagoMóvil BDV 0102 + BCV Rate + Firebase Validator) */}
