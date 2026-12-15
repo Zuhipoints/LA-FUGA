@@ -218,6 +218,12 @@ export interface MatchPlayerDoc {
   speed: number;
   checkpointIndex: number;
   elbowDir?: -1 | 0 | 1;
+  elbowWide?: boolean;
+  isSpinning360?: boolean;
+  canThrowSeq?: number;
+  bananaSeq?: number;
+  bananaX?: number;
+  bananaZ?: number;
   finished: boolean;
   finishOrder: number;
   finishTimeSeconds: number;

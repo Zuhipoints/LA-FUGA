@@ -28,6 +28,9 @@ export interface BicycleRig {
     steerAngle: number;
     leanAngle: number;
     driftYaw?: number;
+    spin360Angle?: number;
+    jumpHeight?: number;
+    wideElbowActive?: boolean;
     sprintFactor: number;
     isNightOrSunset: boolean;
     elbowStrikeSide?: -1 | 0 | 1;
@@ -913,6 +916,20 @@ export function createBicycleRig(
   arrowHead.position.set(0, 0, -0.18);
   guidanceArrowPivot.add(arrowHead);
 
+  // Glowing shockwave ring shown during Wide Elbow powerup
+  const wideElbowRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const wideElbowRing = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.35, 32), wideElbowRingMat);
+  wideElbowRing.rotation.x = -Math.PI / 2;
+  wideElbowRing.position.y = 0.72 + yLift;
+  wideElbowRing.visible = false;
+  tiltGroup.add(wideElbowRing);
+
   return {
     root,
     tiltGroup,
@@ -932,6 +949,9 @@ export function createBicycleRig(
       steerAngle,
       leanAngle,
       driftYaw = 0,
+      spin360Angle = 0,
+      jumpHeight = 0,
+      wideElbowActive = false,
       sprintFactor,
       isNightOrSunset,
       elbowStrikeSide = 0,
@@ -940,9 +960,19 @@ export function createBicycleRig(
       frontWheel.rotation.x = -wheelSpinAngle;
       rearWheel.rotation.x = -wheelSpinAngle;
       frontAssembly.rotation.y = steerAngle;
-      tiltGroup.rotation.y = driftYaw;
+      tiltGroup.position.y = jumpHeight;
+      tiltGroup.rotation.y = driftYaw + spin360Angle;
       tiltGroup.rotation.z = leanAngle;
       crankGroup.rotation.x = -crankAngle;
+
+      wideElbowRing.visible = wideElbowActive || (elbowStrikeSide !== 0 && elbowStrikeProgress > 0 && wideElbowActive);
+      if (wideElbowActive) {
+        const pulse = elbowStrikeSide !== 0 && elbowStrikeProgress > 0
+          ? 1 + Math.sin(elbowStrikeProgress * Math.PI) * 2.1
+          : 1 + Math.sin(wheelSpinAngle * 0.4) * 0.08;
+        wideElbowRing.scale.setScalar(pulse);
+        wideElbowRingMat.opacity = elbowStrikeSide !== 0 ? 0.72 : 0.34;
+      }
 
       const lPedalY = bbPos.y - Math.cos(crankAngle) * crankRadius;
       const lPedalZ = bbPos.z + Math.sin(crankAngle) * crankRadius;

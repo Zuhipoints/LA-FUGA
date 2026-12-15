@@ -920,6 +920,12 @@ export async function joinMatchRoom(
         speed: 0,
         checkpointIndex: 0,
         elbowDir: 0,
+        elbowWide: false,
+        isSpinning360: false,
+        canThrowSeq: 0,
+        bananaSeq: 0,
+        bananaX: 0,
+        bananaZ: 0,
         finished: false,
         finishOrder: 0,
         finishTimeSeconds: 0,
@@ -1220,6 +1226,12 @@ export async function syncPlayerTelemetry(
     speed: number;
     checkpointIndex: number;
     elbowDir?: -1 | 0 | 1;
+    elbowWide?: boolean;
+    isSpinning360?: boolean;
+    canThrowSeq?: number;
+    bananaSeq?: number;
+    bananaX?: number;
+    bananaZ?: number;
   }
 ): Promise<void> {
   const path = `matches/${matchId}/players/${uid}`;
@@ -1233,6 +1245,12 @@ export async function syncPlayerTelemetry(
       speed: Number(telemetry.speed.toFixed(2)),
       checkpointIndex: telemetry.checkpointIndex,
       elbowDir: telemetry.elbowDir ?? 0,
+      elbowWide: Boolean(telemetry.elbowWide),
+      isSpinning360: Boolean(telemetry.isSpinning360),
+      canThrowSeq: telemetry.canThrowSeq ?? 0,
+      bananaSeq: telemetry.bananaSeq ?? 0,
+      bananaX: Number((telemetry.bananaX ?? 0).toFixed(2)),
+      bananaZ: Number((telemetry.bananaZ ?? 0).toFixed(2)),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -83,11 +83,19 @@ export type CameraMode = 'chase' | 'first-person' | 'cinematic';
 export type TimeOfDay = 'morning' | 'sunset' | 'night';
 export type GameMode = 'circuit' | 'freeroam';
 
+export type RedBullBonusType =
+  | 'can_throw'
+  | 'speed_boost'
+  | 'wide_elbow'
+  | 'double_jump'
+  | 'banana_peel';
+
 export interface BikeTelemetry {
   speedKmh: number;
   slopePercent: number;
   altitudeMeters: number;
   gear: number;
+  autoGear: boolean;
   cadenceRpm: number;
   stamina: number; // 0..100
   distanceMeters: number;
@@ -106,4 +114,10 @@ export interface BikeTelemetry {
   crashReason: string | null;
   elbowSide: -1 | 0 | 1;
   elbowCooldownRatio: number;
+  activeBonus: RedBullBonusType | null;
+  bonusCharges: number;
+  bonusTimer: number;
+  spin360Timer: number;
+  isAirborne: boolean;
 }
+

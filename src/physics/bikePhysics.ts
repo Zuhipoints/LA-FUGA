@@ -1,4 +1,4 @@
-import type { CityBuilding, CityWorldData, Point2D } from '../types/city';
+import type { CityBuilding, CityWorldData, Point2D, RedBullBonusType } from '../types/city';
 import { CORRIDOR_HALF_WIDTH } from '../three/routeBarriers';
 import { findNearestRoad, sampleRideSurfaceHeight, sampleTerrainSlope } from '../world/terrainMath';
 
@@ -31,6 +31,8 @@ export interface BikePhysicsState {
   wheelSpinAngle: number;
   crankAngle: number;
   gear: number; // 1..7
+  autoGear: boolean;
+  autoGearTimer: number;
   stamina: number; // 0..100
   distanceMeters: number;
   elapsedSeconds: number;
@@ -54,10 +56,27 @@ export interface BikePhysicsState {
   elbowTimer: number; // remaining seconds of active strike
   elbowCooldown: number; // remaining cooldown seconds before next strike
   hitGraceTimer: number; // brief immunity after receiving a rival elbow hit
+  activeBonus: RedBullBonusType | null;
+  bonusCharges: number;
+  speedBoostTimer: number;
+  wideElbowTimer: number;
+  jumpHeight: number;
+  jumpVel: number;
+  spin360Timer: number;
+  spin360Angle: number;
+  spinTouchCooldown: number;
+  npcPickupCooldown: number;
+  canThrowSeq: number;
+  bananaSeq: number;
+  lastBananaX: number;
+  lastBananaZ: number;
 }
 
 export const ELBOW_STRIKE_DURATION = 0.42;
 export const ELBOW_STRIKE_COOLDOWN = 0.95;
+export const SPEED_BOOST_DURATION = 3.0;
+export const WIDE_ELBOW_DURATION = 8.0;
+export const SPIN_360_DURATION = 2.6;
 
 // 7-speed virtual gear ratios: Gear 1 = high torque hill climb, Gear 7 = top flat/descent speed
 const GEAR_MAX_SPEED_MS = [6.2, 8.8, 11.4, 14.0, 16.8, 19.8, 23.0];
@@ -99,6 +118,8 @@ export function createInitialBikeState(city: CityWorldData): BikePhysicsState {
     wheelSpinAngle: 0,
     crankAngle: 0,
     gear: 3,
+    autoGear: true,
+    autoGearTimer: 0,
     stamina: 100,
     distanceMeters: 0,
     elapsedSeconds: 0,
@@ -122,6 +143,20 @@ export function createInitialBikeState(city: CityWorldData): BikePhysicsState {
     elbowTimer: 0,
     elbowCooldown: 0,
     hitGraceTimer: 0,
+    activeBonus: null,
+    bonusCharges: 0,
+    speedBoostTimer: 0,
+    wideElbowTimer: 0,
+    jumpHeight: 0,
+    jumpVel: 0,
+    spin360Timer: 0,
+    spin360Angle: 0,
+    spinTouchCooldown: 0,
+    npcPickupCooldown: 0,
+    canThrowSeq: 0,
+    bananaSeq: 0,
+    lastBananaX: 0,
+    lastBananaZ: 0,
   };
 }
 
@@ -267,6 +302,10 @@ function triggerCrash(
   state.washoutMeter = 0;
   state.elbowSide = 0;
   state.elbowTimer = 0;
+  state.jumpHeight = 0;
+  state.jumpVel = 0;
+  state.spin360Timer = 0;
+  state.spin360Angle = 0;
 }
 
 export function triggerElbowStrike(state: BikePhysicsState, side: -1 | 1): boolean {
@@ -279,18 +318,112 @@ export function triggerElbowStrike(state: BikePhysicsState, side: -1 | 1): boole
   return true;
 }
 
+export function triggerBikeJump(state: BikePhysicsState): boolean {
+  if (
+    state.circuitFinished ||
+    state.crashTimer > 0 ||
+    state.activeBonus !== 'double_jump' ||
+    state.bonusCharges <= 0
+  ) {
+    return false;
+  }
+  state.jumpVel = 7.6;
+  if (state.jumpHeight <= 0.02) {
+    state.jumpHeight = 0.04;
+  }
+  if (state.speed > 1.5) {
+    const fx = -Math.sin(state.heading);
+    const fz = -Math.cos(state.heading);
+    state.velX += fx * 1.3;
+    state.velZ += fz * 1.3;
+    state.speed += 1.3;
+  }
+  state.bonusCharges -= 1;
+  if (state.bonusCharges <= 0) {
+    state.bonusCharges = 0;
+    state.activeBonus = null;
+  }
+  return true;
+}
+
+export function triggerBananaSpin(state: BikePhysicsState): boolean {
+  if (
+    state.circuitFinished ||
+    state.crashTimer > 0 ||
+    state.recoveryGraceTimer > 0 ||
+    state.jumpHeight > 0.45
+  ) {
+    return false;
+  }
+  state.spin360Timer = SPIN_360_DURATION;
+  state.washoutMeter = 0;
+  state.velX *= 0.82;
+  state.velZ *= 0.82;
+  state.speed *= 0.82;
+  return true;
+}
+
+export function applySpinTouchSlow(
+  state: BikePhysicsState,
+  spinnerX: number,
+  spinnerZ: number
+): boolean {
+  if (
+    state.circuitFinished ||
+    state.crashTimer > 0 ||
+    state.jumpHeight > 0.45 ||
+    state.spinTouchCooldown > 0
+  ) {
+    return false;
+  }
+  state.spinTouchCooldown = 0.95;
+  const dx = state.x - spinnerX;
+  const dz = state.z - spinnerZ;
+  const len = Math.hypot(dx, dz) || 1;
+  state.velX = state.velX * 0.42 + (dx / len) * 1.6;
+  state.velZ = state.velZ * 0.42 + (dz / len) * 1.6;
+  state.speed *= 0.42;
+  return true;
+}
+
+export function applyRedBullCanHit(
+  state: BikePhysicsState,
+  canX: number,
+  canZ: number
+): boolean {
+  if (
+    state.circuitFinished ||
+    state.crashTimer > 0 ||
+    state.recoveryGraceTimer > 0 ||
+    state.hitGraceTimer > 0 ||
+    state.jumpHeight > 0.45
+  ) {
+    return false;
+  }
+  state.hitGraceTimer = 1.35;
+  const dx = state.x - canX;
+  const dz = state.z - canZ;
+  const len = Math.hypot(dx, dz) || 1;
+  triggerCrash(state, '¡Impacto de lata Red Bull!', 1);
+  state.x += (dx / len) * 0.35;
+  state.z += (dz / len) * 0.35;
+  return true;
+}
+
 export function applyOpponentElbowHit(
   state: BikePhysicsState,
   attackerX: number,
   attackerZ: number,
   attackerSpeed: number,
-  elbowSide: -1 | 1
+  elbowSide: -1 | 1,
+  isWidePowerup = false
 ): 'crashed' | 'slowed' | 'ignored' {
   if (
     state.circuitFinished ||
     state.crashTimer > 0 ||
     state.recoveryGraceTimer > 0 ||
-    state.hitGraceTimer > 0
+    state.hitGraceTimer > 0 ||
+    state.jumpHeight > 0.45
   ) {
     return 'ignored';
   }
@@ -302,10 +435,14 @@ export function applyOpponentElbowHit(
   const pushZ = dz / len;
 
   const totalSpeed = Math.hypot(state.velX, state.velZ);
-  if (totalSpeed > 9.5 || Math.abs(attackerSpeed) > 11.5) {
-    triggerCrash(state, '¡Codazo lateral de rival!', elbowSide);
-    state.x += pushX * 0.45;
-    state.z += pushZ * 0.45;
+  if (isWidePowerup || totalSpeed > 9.5 || Math.abs(attackerSpeed) > 11.5) {
+    triggerCrash(
+      state,
+      isWidePowerup ? '¡Super Codazo Red Bull!' : '¡Codazo lateral de rival!',
+      elbowSide
+    );
+    state.x += pushX * 0.55;
+    state.z += pushZ * 0.55;
     return 'crashed';
   }
 
@@ -365,6 +502,42 @@ export function stepBikePhysics(
   }
   if (state.hitGraceTimer > 0) {
     state.hitGraceTimer = Math.max(0, state.hitGraceTimer - dt);
+  }
+  if (state.spinTouchCooldown > 0) {
+    state.spinTouchCooldown = Math.max(0, state.spinTouchCooldown - dt);
+  }
+  if (state.npcPickupCooldown > 0) {
+    state.npcPickupCooldown = Math.max(0, state.npcPickupCooldown - dt);
+  }
+  if (state.autoGearTimer > 0) {
+    state.autoGearTimer = Math.max(0, state.autoGearTimer - dt);
+  }
+  if (state.speedBoostTimer > 0) {
+    state.speedBoostTimer = Math.max(0, state.speedBoostTimer - dt);
+    if (state.speedBoostTimer <= 0 && state.activeBonus === 'speed_boost') {
+      state.activeBonus = null;
+    }
+  }
+  if (state.wideElbowTimer > 0) {
+    state.wideElbowTimer = Math.max(0, state.wideElbowTimer - dt);
+    if (state.wideElbowTimer <= 0 && state.activeBonus === 'wide_elbow') {
+      state.activeBonus = null;
+    }
+  }
+  if (state.spin360Timer > 0) {
+    state.spin360Timer = Math.max(0, state.spin360Timer - dt);
+    state.spin360Angle += dt * Math.PI * 4.5;
+    if (state.spin360Timer <= 0) {
+      state.spin360Angle = 0;
+    }
+  }
+  if (state.jumpHeight > 0 || state.jumpVel > 0) {
+    state.jumpHeight += state.jumpVel * dt;
+    state.jumpVel -= 20.5 * dt;
+    if (state.jumpHeight <= 0) {
+      state.jumpHeight = 0;
+      state.jumpVel = 0;
+    }
   }
   if (state.elbowCooldown > 0) {
     state.elbowCooldown = Math.max(0, state.elbowCooldown - dt);
@@ -432,9 +605,12 @@ export function stepBikePhysics(
   const slopeSin = slopeAlongHeading / Math.sqrt(1 + slopeAlongHeading * slopeAlongHeading);
   state.slopePercent = state.slopePercent + (slopeAlongHeading * 100 - state.slopePercent) * Math.min(1, dt * 8);
 
-  // Stamina & Sprint
-  const canSprint = input.sprint && input.forward && state.stamina > 3;
-  if (canSprint) {
+  // Stamina & Sprint (Speed Boost bonus keeps stamina full)
+  const isSpeedBoosted = state.speedBoostTimer > 0;
+  const canSprint = (input.sprint || isSpeedBoosted) && input.forward && (state.stamina > 3 || isSpeedBoosted);
+  if (isSpeedBoosted) {
+    state.stamina = 100;
+  } else if (canSprint) {
     state.stamina = Math.max(0, state.stamina - dt * 22);
   } else {
     state.stamina = Math.min(100, state.stamina + dt * (input.forward ? 8 : 16));
@@ -453,16 +629,38 @@ export function stepBikePhysics(
     forwardVel = state.speed;
   }
 
+  // Automatic Gear Shifting (available on all platforms when autoGear is enabled)
+  if (state.autoGear && state.autoGearTimer <= 0 && state.crashTimer <= 0) {
+    const curMax = GEAR_MAX_SPEED_MS[state.gear - 1] * mods.speedBonus;
+    const prevMax = state.gear > 1 ? GEAR_MAX_SPEED_MS[state.gear - 2] * mods.speedBonus : 0;
+    if (slopeAlongHeading > 0.075 && forwardVel < curMax * 0.72 && state.gear > 1) {
+      state.gear -= 1;
+      state.autoGearTimer = 0.55;
+    } else if (
+      state.gear < 7 &&
+      forwardVel > curMax * 0.87 &&
+      (input.forward || slopeAlongHeading < -0.025)
+    ) {
+      state.gear += 1;
+      state.autoGearTimer = 0.52;
+    } else if (state.gear > 1 && forwardVel < prevMax * 0.7) {
+      state.gear -= 1;
+      state.autoGearTimer = 0.55;
+    }
+  }
+
   // Longitudinal forces along bike axis
   const gearIdx = Math.max(0, Math.min(GEAR_MAX_SPEED_MS.length - 1, state.gear - 1));
-  const gearMax = GEAR_MAX_SPEED_MS[gearIdx] * mods.speedBonus * (canSprint ? 1.24 : 1.0);
+  const boostMult = isSpeedBoosted ? 1.48 : 1.0;
+  const gearMax =
+    GEAR_MAX_SPEED_MS[gearIdx] * mods.speedBonus * (canSprint ? 1.24 : 1.0) * boostMult;
   const gearTorque = GEAR_TORQUE_FACTOR[gearIdx] * mods.climbBonus;
 
   let accel = 0;
   if (input.forward) {
     const speedRatio = Math.max(0, forwardVel / gearMax);
     const pedalCurve = Math.max(0.08, 1 - speedRatio * 0.86);
-    const basePower = canSprint ? 14.0 : 9.2;
+    const basePower = isSpeedBoosted ? 16.5 : canSprint ? 14.0 : 9.2;
     accel += basePower * gearTorque * pedalCurve;
   }
 
@@ -498,7 +696,7 @@ export function stepBikePhysics(
     forwardVel += (accel - aeroDrag - rollingDrag) * dt;
   }
 
-  forwardVel = Math.max(-3.6, Math.min(29.0 * mods.speedBonus, forwardVel));
+  forwardVel = Math.max(-3.6, Math.min((isSpeedBoosted ? 38.0 : 29.0) * mods.speedBonus, forwardVel));
 
   // Steering & Cornering Load
   const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
@@ -580,6 +778,8 @@ export function stepBikePhysics(
 
   // Build up washout instability when screaming into a tight turn way too fast without braking
   const overspeedTurn =
+    state.jumpHeight <= 0.25 &&
+    state.spin360Timer <= 0 &&
     totalSpeed > 13.5 &&
     Math.abs(steerInput) > 0 &&
     !input.brake &&

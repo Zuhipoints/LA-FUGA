@@ -159,9 +159,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'displayName', 'team', 'slotIndex', 'loadout',
           'ready', 'entryPaid', 'x', 'y', 'z', 'heading', 'pitchAngle',
-          'speed', 'checkpointIndex', 'elbowDir', 'finished', 'finishOrder',
-          'finishTimeSeconds', 'rewardClaimed', 'abandoned',
-          'createdAt', 'updatedAt'
+          'speed', 'checkpointIndex', 'elbowDir', 'elbowWide', 'isSpinning360',
+          'canThrowSeq', 'bananaSeq', 'bananaX', 'bananaZ',
+          'finished', 'finishOrder', 'finishTimeSeconds', 'rewardClaimed',
+          'abandoned', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) && data.uid == playerId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
@@ -178,6 +179,12 @@ service cloud.firestore {
         data.speed is number && data.speed >= -20 && data.speed <= 120 &&
         data.checkpointIndex is int && data.checkpointIndex >= 0 && data.checkpointIndex <= 200 &&
         (!('elbowDir' in data) || (data.elbowDir is int && data.elbowDir in [-1, 0, 1])) &&
+        (!('elbowWide' in data) || data.elbowWide is bool) &&
+        (!('isSpinning360' in data) || data.isSpinning360 is bool) &&
+        (!('canThrowSeq' in data) || (data.canThrowSeq is int && data.canThrowSeq >= 0 && data.canThrowSeq <= 1000)) &&
+        (!('bananaSeq' in data) || (data.bananaSeq is int && data.bananaSeq >= 0 && data.bananaSeq <= 1000)) &&
+        (!('bananaX' in data) || (data.bananaX is number && data.bananaX >= -5000 && data.bananaX <= 5000)) &&
+        (!('bananaZ' in data) || (data.bananaZ is number && data.bananaZ >= -5000 && data.bananaZ <= 5000)) &&
         data.finished is bool &&
         data.finishOrder is int && data.finishOrder >= 0 && data.finishOrder <= 12 &&
         data.finishTimeSeconds is number && data.finishTimeSeconds >= 0 && data.finishTimeSeconds <= 86400 &&
@@ -559,7 +566,9 @@ service cloud.firestore {
               existing().abandoned == false &&
               existing().finished == false &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'x', 'y', 'z', 'heading', 'pitchAngle', 'speed', 'checkpointIndex', 'elbowDir', 'updatedAt'
+                'x', 'y', 'z', 'heading', 'pitchAngle', 'speed', 'checkpointIndex',
+                'elbowDir', 'elbowWide', 'isSpinning360', 'canThrowSeq',
+                'bananaSeq', 'bananaX', 'bananaZ', 'updatedAt'
               ])
             ) ||
             // Action 3: Cross finish line

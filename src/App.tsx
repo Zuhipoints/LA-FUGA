@@ -119,6 +119,8 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [dockOpen, setDockOpen] = useState(true);
   const [showTouchControls, setShowTouchControls] = useState(false);
+  const [autoGear, setAutoGear] = useState(true);
+  const [autoPedal, setAutoPedal] = useState(false);
   const [confirmAbandon, setConfirmAbandon] = useState(false);
 
   // Auth & Firestore Profile State
@@ -164,7 +166,8 @@ export default function App() {
     resetTrigger: number;
     recoverTrigger: number;
     elbowDir: -1 | 0 | 1;
-  }>({ delta: 0, resetTrigger: 0, recoverTrigger: 0, elbowDir: 0 });
+    bonusTrigger: number;
+  }>({ delta: 0, resetTrigger: 0, recoverTrigger: 0, elbowDir: 0, bonusTrigger: 0 });
   const finishHandledRef = useRef(false);
   const startedRaceMatchIdRef = useRef<string | null>(null);
   const raceStartTimestampRef = useRef<number>(Date.now());
@@ -655,6 +658,8 @@ export default function App() {
     startedRaceMatchIdRef.current = null;
     finishHandledRef.current = false;
     raceStartTimestampRef.current = Date.now();
+    setAutoPedal(false);
+    virtualInputRef.current = {};
     setRaceCompleted(false);
     setFinishLapSeconds(0);
     setFinishPlaySeconds(0);
@@ -670,6 +675,7 @@ export default function App() {
   }, [audioEngine, equippedLoadout]);
 
   const handleAbandonMatch = useCallback(async () => {
+    setAutoPedal(false);
     virtualInputRef.current = {};
     setConfirmAbandon(false);
     setRaceCompleted(false);
@@ -701,6 +707,12 @@ export default function App() {
       speed: number;
       checkpointIndex: number;
       elbowDir?: -1 | 0 | 1;
+      elbowWide?: boolean;
+      isSpinning360?: boolean;
+      canThrowSeq?: number;
+      bananaSeq?: number;
+      bananaX?: number;
+      bananaZ?: number;
     }) => {
       if (!activeMatchId || !authUser) return;
       void syncPlayerTelemetry(activeMatchId, authUser.uid, snapshot);
@@ -716,6 +728,7 @@ export default function App() {
       slopePercent: 0,
       altitudeMeters: Math.round(first.elevation.minRealElevation + startH),
       gear: 3,
+      autoGear: true,
       cadenceRpm: 0,
       stamina: 100,
       distanceMeters: 0,
@@ -734,6 +747,11 @@ export default function App() {
       crashReason: null,
       elbowSide: 0,
       elbowCooldownRatio: 0,
+      activeBonus: null,
+      bonusCharges: 0,
+      bonusTimer: 0,
+      spin360Timer: 0,
+      isAirborne: false,
     };
   });
 
@@ -756,6 +774,7 @@ export default function App() {
     }) => {
       if (finishHandledRef.current) return;
       finishHandledRef.current = true;
+      setAutoPedal(false);
       virtualInputRef.current = {};
       setConfirmAbandon(false);
 
@@ -850,6 +869,65 @@ export default function App() {
     audioEngine.unlock();
     virtualInputRef.current[key] = pressed;
   };
+
+  useEffect(() => {
+    virtualInputRef.current.forward = autoPedal;
+  }, [autoPedal]);
+
+  useEffect(() => {
+    if (inMenu) {
+      setAutoPedal(false);
+      virtualInputRef.current = {};
+    }
+  }, [inMenu]);
+
+  const toggleAutoGear = useCallback(() => {
+    setAutoGear((prev) => !prev);
+  }, []);
+
+  const cancelAutoPedalOnBrake = useCallback(() => {
+    setAutoPedal(false);
+    virtualInputRef.current.forward = false;
+  }, []);
+
+  const makePointerHoldHandlers = (
+    key: keyof BikeInputState,
+    onPressExtra?: () => void
+  ) => ({
+    onContextMenu: (e: React.PointerEvent<HTMLButtonElement> | React.MouseEvent<HTMLButtonElement>) =>
+      e.preventDefault(),
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+      onPressExtra?.();
+      setVirtualKey(key, true);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      }
+      setVirtualKey(key, false);
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      }
+      setVirtualKey(key, false);
+    },
+  });
 
   const remotePlayers = useMemo(() => {
     if (!authUser || !activeMatchId) return [];
@@ -968,6 +1046,9 @@ export default function App() {
         audioEngine={audioEngine}
         virtualInputRef={virtualInputRef}
         gearCommandRef={gearCommandRef}
+        autoGear={autoGear}
+        onToggleAutoGear={toggleAutoGear}
+        onBrakeCancelAutoPedal={cancelAutoPedalOnBrake}
         remotePlayers={remotePlayers}
         localSlotIndex={localGridSlot}
         matchId={isMultiplayerRace ? activeMatchId : null}
@@ -1399,20 +1480,39 @@ export default function App() {
         </div>
       )}
 
-      {/* Drift & Crash Warning Pill during active race */}
-      {!inMenu && !showFinishScreen && countdownSeconds <= 0 && (telemetry.crashed || telemetry.driftIntensity > 0.36) && (
-        <div className="fixed inset-x-0 top-24 sm:top-20 z-30 flex justify-center px-3 pointer-events-none">
+      {/* Drift, Crash & Red Bull Powerup / Spin Alert Pill during active race */}
+      {!inMenu && !showFinishScreen && countdownSeconds <= 0 && (telemetry.crashed || telemetry.spin360Timer > 0 || telemetry.activeBonus || telemetry.driftIntensity > 0.36) && (
+        <div className="fixed inset-x-0 top-24 sm:top-20 z-30 flex flex-col items-center gap-1.5 px-3 pointer-events-none">
           {telemetry.crashed ? (
-            <div className="px-4 py-2 rounded-xl bg-rose-950/95 border border-rose-400/70 text-rose-100 text-xs sm:text-sm font-extrabold shadow-2xl tracking-wide animate-pulse">
+            <div className="px-4 py-2 rounded-xl bg-rose-950/95 border border-rose-400/70 text-rose-100 text-xs sm:text-sm font-extrabold shadow-2xl tracking-wide">
               {telemetry.crashReason || '¡CAÍDA! Controla la velocidad en la curva'} · Recuperando...
+            </div>
+          ) : telemetry.spin360Timer > 0 ? (
+            <div className="px-4 py-1.5 rounded-xl bg-amber-950/95 border border-yellow-400/80 text-yellow-200 text-xs sm:text-sm font-extrabold shadow-2xl">
+              ¡Concha de Cambur! Girando 360° ({telemetry.spin360Timer.toFixed(1)}s) · Si tocas un rival solo lo frenas
             </div>
           ) : telemetry.driftIntensity > 0.72 ? (
             <div className="px-3.5 py-1.5 rounded-xl bg-rose-950/90 border border-rose-400/60 text-rose-200 text-xs font-bold shadow-xl">
               ¡DERRAPE CRÍTICO! Usa Freno para no chocar
             </div>
-          ) : (
+          ) : telemetry.driftIntensity > 0.36 ? (
             <div className="px-3.5 py-1.5 rounded-xl bg-amber-950/90 border border-amber-400/50 text-amber-200 text-xs font-bold shadow-xl">
               Derrapando en tierra
+            </div>
+          ) : null}
+
+          {telemetry.activeBonus && (
+            <div className="px-3.5 py-1.5 rounded-xl bg-sky-950/95 border border-sky-400/70 text-sky-100 text-xs font-extrabold shadow-xl">
+              {telemetry.activeBonus === 'speed_boost' &&
+                `RED BULL TURBO · Velocidad máxima (${telemetry.bonusTimer.toFixed(1)}s)`}
+              {telemetry.activeBonus === 'wide_elbow' &&
+                `SUPER CODAZO RED BULL · Área x2 golpeando hasta 3 rivales (${telemetry.bonusTimer.toFixed(1)}s)`}
+              {telemetry.activeBonus === 'can_throw' &&
+                'Lata Red Bull lista · Pulsa F o botón Lanzar Lata'}
+              {telemetry.activeBonus === 'double_jump' &&
+                `Salto Red Bull (${telemetry.bonusCharges}/2) · Pulsa F o Saltar sobre rivales`}
+              {telemetry.activeBonus === 'banana_peel' &&
+                'Concha de Cambur lista · Pulsa F o botón Soltar Cambur'}
             </div>
           )}
         </div>
@@ -1462,91 +1562,204 @@ export default function App() {
         </div>
       )}
 
-      {/* Touch Controls: Lateral Left/Right Steering + Centered Brake & Pedal */}
+      {/* Desktop Quick Bonus Action Button (when touch controls are hidden) */}
+      {!inMenu &&
+        !showFinishScreen &&
+        !showTouchControls &&
+        countdownSeconds <= 0 &&
+        (telemetry.activeBonus === 'can_throw' ||
+          telemetry.activeBonus === 'double_jump' ||
+          telemetry.activeBonus === 'banana_peel') && (
+          <div className="fixed bottom-24 right-5 z-20">
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.unlock();
+                gearCommandRef.current.bonusTrigger += 1;
+              }}
+              className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs shadow-2xl border border-sky-200 transition-colors"
+            >
+              {telemetry.activeBonus === 'can_throw'
+                ? 'Lanzar Lata (F)'
+                : telemetry.activeBonus === 'double_jump'
+                ? `Saltar (${telemetry.bonusCharges}/2) (F)`
+                : 'Soltar Cambur (F)'}
+            </button>
+          </div>
+        )}
+
+      {/* Ergonomic Multi-Touch Controls: Left-Hand Steering (← →) & Right-Hand Sticky Pedal, Brake, Elbows, Gears & Bonus */}
       {!inMenu && !showFinishScreen && showTouchControls && (
         <div
           className={`fixed inset-x-2.5 sm:inset-x-5 z-20 flex items-end justify-between pointer-events-none transition-all duration-200 ${
             dockOpen ? 'bottom-[88px] sm:bottom-24' : 'bottom-12 sm:bottom-14'
           }`}
         >
-          {/* Far Left Steering + Left Elbow */}
+          {/* Left-Hand Steering Cluster: ← and → side-by-side so right thumb stays free */}
           <div className="pointer-events-auto flex flex-col items-start gap-2">
-            <button
-              type="button"
-              disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
-              onClick={() => {
-                audioEngine.unlock();
-                gearCommandRef.current.elbowDir = -1;
-              }}
-              className="touch-none select-none px-3 py-1.5 rounded-xl bg-slate-950/90 border border-amber-400/45 disabled:opacity-45 text-amber-300 font-bold text-[11px] shadow-lg active:bg-amber-500 active:text-slate-950"
-            >
-              Codazo ←
-            </button>
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => setVirtualKey('left', true)}
-              onPointerUp={() => setVirtualKey('left', false)}
-              onPointerCancel={() => setVirtualKey('left', false)}
-              onPointerLeave={() => setVirtualKey('left', false)}
-              className="touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
-              aria-label="Girar izquierda"
-            >
-              ←
-            </button>
+            {/* Compact Gear Control right on screen for mobile/tablet */}
+            <div className="flex items-center gap-1 bg-slate-950/88 border border-white/15 rounded-xl px-1.5 py-1 shadow-lg">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  toggleAutoGear();
+                }}
+                className={`touch-none select-none px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+                  autoGear
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {autoGear ? 'Auto' : 'Manual'}
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setAutoGear(false);
+                  gearCommandRef.current.delta -= 1;
+                }}
+                className="touch-none select-none w-7 h-7 rounded-lg bg-slate-800 active:bg-amber-500 active:text-slate-950 text-slate-200 font-bold text-sm flex items-center justify-center"
+                aria-label="Bajar marcha"
+              >
+                -
+              </button>
+              <span className="w-5 text-center font-mono font-extrabold text-xs text-amber-400 tabular-nums">
+                {telemetry.gear}
+              </span>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setAutoGear(false);
+                  gearCommandRef.current.delta += 1;
+                }}
+                className="touch-none select-none w-7 h-7 rounded-lg bg-slate-800 active:bg-amber-500 active:text-slate-950 text-slate-200 font-bold text-sm flex items-center justify-center"
+                aria-label="Subir marcha"
+              >
+                +
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                {...makePointerHoldHandlers('left')}
+                className="touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
+                aria-label="Girar izquierda"
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                {...makePointerHoldHandlers('right')}
+                className="touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
+                aria-label="Girar derecha"
+              >
+                →
+              </button>
+            </div>
           </div>
 
-          {/* Center Brake & Pedal */}
-          <div className="pointer-events-auto flex items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => setVirtualKey('brake', true)}
-              onPointerUp={() => setVirtualKey('brake', false)}
-              onPointerCancel={() => setVirtualKey('brake', false)}
-              onPointerLeave={() => setVirtualKey('brake', false)}
-              className="touch-none select-none px-4 sm:px-5 h-14 sm:h-15 rounded-2xl bg-slate-950/88 border border-white/25 text-rose-300 font-bold text-xs sm:text-sm active:bg-rose-500 active:text-white shadow-xl"
-            >
-              Freno
-            </button>
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => setVirtualKey('forward', true)}
-              onPointerUp={() => setVirtualKey('forward', false)}
-              onPointerCancel={() => setVirtualKey('forward', false)}
-              onPointerLeave={() => setVirtualKey('forward', false)}
-              className="touch-none select-none px-5 sm:px-7 h-14 sm:h-15 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-xs sm:text-sm active:bg-amber-400 shadow-xl"
-            >
-              Pedalear
-            </button>
-          </div>
-
-          {/* Far Right Steering + Right Elbow */}
+          {/* Right-Hand Action Cluster: Bonus, Elbows (instant onPointerDown), Sprint, Brake & Sticky Pedal */}
           <div className="pointer-events-auto flex flex-col items-end gap-2">
-            <button
-              type="button"
-              disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
-              onClick={() => {
-                audioEngine.unlock();
-                gearCommandRef.current.elbowDir = 1;
-              }}
-              className="touch-none select-none px-3 py-1.5 rounded-xl bg-slate-950/90 border border-amber-400/45 disabled:opacity-45 text-amber-300 font-bold text-[11px] shadow-lg active:bg-amber-500 active:text-slate-950"
-            >
-              Codazo →
-            </button>
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => setVirtualKey('right', true)}
-              onPointerUp={() => setVirtualKey('right', false)}
-              onPointerCancel={() => setVirtualKey('right', false)}
-              onPointerLeave={() => setVirtualKey('right', false)}
-              className="touch-none select-none w-16 h-16 sm:w-20 sm:h-16 rounded-2xl bg-slate-950/88 border border-white/25 text-white font-bold text-2xl active:bg-amber-500 active:text-slate-950 shadow-xl flex items-center justify-center"
-              aria-label="Girar derecha"
-            >
-              →
-            </button>
+            {/* Usable Red Bull Bonus button + Sprint */}
+            <div className="flex items-center gap-1.5">
+              {(telemetry.activeBonus === 'can_throw' ||
+                telemetry.activeBonus === 'double_jump' ||
+                telemetry.activeBonus === 'banana_peel') &&
+                countdownSeconds <= 0 && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      audioEngine.unlock();
+                      gearCommandRef.current.bonusTrigger += 1;
+                    }}
+                    className="touch-none select-none px-3.5 py-2 rounded-xl bg-sky-500 active:bg-sky-300 text-slate-950 font-extrabold text-xs shadow-xl border border-sky-200"
+                  >
+                    {telemetry.activeBonus === 'can_throw'
+                      ? 'Lanzar Lata'
+                      : telemetry.activeBonus === 'double_jump'
+                      ? `Saltar (${telemetry.bonusCharges}/2)`
+                      : 'Soltar Cambur'}
+                  </button>
+                )}
+
+              <button
+                type="button"
+                {...makePointerHoldHandlers('sprint')}
+                className="touch-none select-none px-3 py-2 rounded-xl bg-slate-950/90 border border-sky-400/45 text-sky-300 font-bold text-[11px] shadow-lg active:bg-sky-500 active:text-slate-950"
+              >
+                Sprint
+              </button>
+            </div>
+
+            {/* Instant Multi-Touch Elbows (works simultaneously while holding ← or →!) */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  if (telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0) return;
+                  audioEngine.unlock();
+                  gearCommandRef.current.elbowDir = -1;
+                }}
+                className={`touch-none select-none px-3 py-2 rounded-xl border font-bold text-[11px] shadow-lg transition-colors ${
+                  telemetry.activeBonus === 'wide_elbow'
+                    ? 'bg-sky-950/95 border-sky-400 text-sky-200 active:bg-sky-400 active:text-slate-950'
+                    : 'bg-slate-950/90 border-amber-400/45 text-amber-300 active:bg-amber-500 active:text-slate-950'
+                } disabled:opacity-45`}
+              >
+                Codazo ←
+              </button>
+              <button
+                type="button"
+                disabled={telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  if (telemetry.elbowCooldownRatio > 0 || countdownSeconds > 0) return;
+                  audioEngine.unlock();
+                  gearCommandRef.current.elbowDir = 1;
+                }}
+                className={`touch-none select-none px-3 py-2 rounded-xl border font-bold text-[11px] shadow-lg transition-colors ${
+                  telemetry.activeBonus === 'wide_elbow'
+                    ? 'bg-sky-950/95 border-sky-400 text-sky-200 active:bg-sky-400 active:text-slate-950'
+                    : 'bg-slate-950/90 border-amber-400/45 text-amber-300 active:bg-amber-500 active:text-slate-950'
+                } disabled:opacity-45`}
+              >
+                Codazo →
+              </button>
+            </div>
+
+            {/* Brake (unlatches Pedal) + Sticky Pedal Toggle */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                {...makePointerHoldHandlers('brake', cancelAutoPedalOnBrake)}
+                className="touch-none select-none px-4 sm:px-5 h-16 rounded-2xl bg-slate-950/90 border border-rose-400/40 text-rose-300 font-bold text-xs sm:text-sm active:bg-rose-500 active:text-white shadow-xl"
+              >
+                Freno
+              </button>
+              <button
+                type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  audioEngine.unlock();
+                  setAutoPedal((prev) => !prev);
+                }}
+                className={`touch-none select-none px-4 sm:px-6 h-16 rounded-2xl font-extrabold text-xs sm:text-sm shadow-xl border transition-colors ${
+                  autoPedal
+                    ? 'bg-emerald-500 border-emerald-200 text-slate-950'
+                    : 'bg-amber-500 border-amber-300 text-slate-950 active:bg-amber-400'
+                }`}
+              >
+                {autoPedal ? 'Pedal: ON' : 'Pedalear'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1557,7 +1770,7 @@ export default function App() {
           className="fixed bottom-2 sm:bottom-4 left-1/2 z-20 transition-transform duration-200"
           style={{
             transform: dockOpen ? 'translate(-50%, 0)' : 'translate(-50%, calc(100% - 30px))',
-            maxWidth: 'min(900px, 95vw)',
+            maxWidth: 'min(940px, 95vw)',
             width: 'max-content',
           }}
         >
@@ -1582,14 +1795,24 @@ export default function App() {
           </div>
 
           <div className="bg-slate-950/92 border border-white/15 rounded-xl px-2.5 py-1.5 sm:px-4 sm:py-2.5 shadow-2xl flex items-center justify-start sm:justify-center gap-2.5 sm:gap-4 overflow-x-auto max-w-[95vw]">
-            {/* Gear Shifter */}
+            {/* Gear Shifter + Universal Auto-Gear Toggle */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              <span className="text-[11px] sm:text-xs text-slate-400 mr-0.5 hidden sm:inline">
-                Marcha
-              </span>
+              <button
+                type="button"
+                onClick={toggleAutoGear}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                  autoGear
+                    ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10'
+                }`}
+                title="Alternar marcha automática (G)"
+              >
+                {autoGear ? 'Auto' : 'Manual'}
+              </button>
               <button
                 type="button"
                 onClick={() => {
+                  setAutoGear(false);
                   gearCommandRef.current.delta -= 1;
                 }}
                 className="p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
@@ -1604,6 +1827,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setAutoGear(false);
                   gearCommandRef.current.delta += 1;
                 }}
                 className="p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
@@ -1694,13 +1918,15 @@ export default function App() {
 
             {/* Concise Keyboard Guide */}
             <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 pl-2 border-l border-white/10 shrink-0">
-              <span>W/A/S/D o Flechas</span>
+              <span>W/A/S/D</span>
               <span aria-hidden="true">·</span>
               <span>Espacio Freno</span>
               <span aria-hidden="true">·</span>
               <span>Z/X Codazo</span>
               <span aria-hidden="true">·</span>
-              <span>Q/E Marchas</span>
+              <span>F Bonus</span>
+              <span aria-hidden="true">·</span>
+              <span>G Auto</span>
             </div>
           </div>
         </div>

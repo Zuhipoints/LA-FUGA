@@ -303,6 +303,24 @@
           "type": "integer",
           "enum": [-1, 0, 1]
         },
+        "elbowWide": {
+          "type": "boolean"
+        },
+        "isSpinning360": {
+          "type": "boolean"
+        },
+        "canThrowSeq": {
+          "type": "integer"
+        },
+        "bananaSeq": {
+          "type": "integer"
+        },
+        "bananaX": {
+          "type": "number"
+        },
+        "bananaZ": {
+          "type": "number"
+        },
         "finished": {
           "type": "boolean"
         },

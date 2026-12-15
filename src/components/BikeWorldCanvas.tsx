@@ -13,12 +13,24 @@ import { buildCityScene, type BuiltCityScene } from '../three/citySceneBuilder';
 import { createRealisticSkyDome, type SkyDomeHandle } from '../three/skyDome';
 import { createBicycleRig, type BicycleRig } from '../three/bicycleModel';
 import {
+  createBananaPeelMesh,
+  createRedBullCanMesh,
+  createRedBullNpcRig,
+  type RedBullNpcHandle,
+} from '../three/powerupProps';
+import {
   applyOpponentElbowHit,
+  applyRedBullCanHit,
+  applySpinTouchSlow,
   createInitialBikeState,
   ELBOW_STRIKE_COOLDOWN,
   ELBOW_STRIKE_DURATION,
+  SPEED_BOOST_DURATION,
   stepBikePhysics,
+  triggerBananaSpin,
+  triggerBikeJump,
   triggerElbowStrike,
+  WIDE_ELBOW_DURATION,
   type BikeInputState,
   type BikePerformanceMods,
   type BikePhysicsState,
@@ -53,7 +65,11 @@ interface BikeWorldCanvasProps {
     resetTrigger: number;
     recoverTrigger: number;
     elbowDir: -1 | 0 | 1;
+    bonusTrigger: number;
   }>;
+  autoGear: boolean;
+  onToggleAutoGear: () => void;
+  onBrakeCancelAutoPedal?: () => void;
   remotePlayers?: MatchPlayerDoc[];
   localSlotIndex?: number;
   matchId?: string | null;
@@ -68,6 +84,12 @@ interface BikeWorldCanvasProps {
     speed: number;
     checkpointIndex: number;
     elbowDir?: -1 | 0 | 1;
+    elbowWide?: boolean;
+    isSpinning360?: boolean;
+    canThrowSeq?: number;
+    bananaSeq?: number;
+    bananaX?: number;
+    bananaZ?: number;
   }) => void;
   onCircuitFinished?: (snapshot: {
     x: number;
@@ -81,6 +103,27 @@ interface BikeWorldCanvasProps {
   }) => void;
   onCameraCycle: () => void;
   onToggleDock: () => void;
+}
+
+interface FlyingCanEntity {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  age: number;
+  life: number;
+  fromLocal: boolean;
+}
+
+interface BananaPeelEntity {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  fromLocal: boolean;
 }
 
 interface RemoteRigEntry {
@@ -103,7 +146,12 @@ interface RemoteRigEntry {
   crankAngle: number;
   elbowSide: -1 | 0 | 1;
   elbowTimer: number;
+  elbowWide: boolean;
   lastSyncedElbowDir: -1 | 0 | 1;
+  isSpinning360: boolean;
+  spin360Angle: number;
+  lastCanThrowSeq: number;
+  lastBananaSeq: number;
 }
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {
@@ -206,6 +254,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
   audioEngine,
   virtualInputRef,
   gearCommandRef,
+  autoGear,
+  onToggleAutoGear,
+  onBrakeCancelAutoPedal,
   remotePlayers = [],
   localSlotIndex = 0,
   matchId = null,
@@ -227,6 +278,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
   const loadoutRef = useRef(loadout);
   const isMenuActiveRef = useRef(isMenuActive);
   const showRiderInMenuRef = useRef(showRiderInMenu);
+  const autoGearRef = useRef(autoGear);
+  const onToggleAutoGearRef = useRef(onToggleAutoGear);
+  const onBrakeCancelAutoPedalRef = useRef(onBrakeCancelAutoPedal);
   const modsRef = useRef<BikePerformanceMods>(computePerformanceMods(loadout));
   const remotePlayersRef = useRef<MatchPlayerDoc[]>(remotePlayers);
   const localSlotIndexRef = useRef(localSlotIndex);
@@ -245,6 +299,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
   loadoutRef.current = loadout;
   isMenuActiveRef.current = isMenuActive;
   showRiderInMenuRef.current = showRiderInMenu;
+  autoGearRef.current = autoGear;
+  onToggleAutoGearRef.current = onToggleAutoGear;
+  onBrakeCancelAutoPedalRef.current = onBrakeCancelAutoPedal;
   modsRef.current = computePerformanceMods(loadout);
   remotePlayersRef.current = remotePlayers;
   localSlotIndexRef.current = localSlotIndex;
@@ -266,6 +323,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     textures: ReturnType<typeof createProceduralTextures>;
     skyDome: SkyDomeHandle;
     builtCity: BuiltCityScene | null;
+    redBullNpc: RedBullNpcHandle | null;
+    flyingCans: FlyingCanEntity[];
+    bananaPeels: BananaPeelEntity[];
     bikeRig: BicycleRig;
     bikeState: BikePhysicsState;
     remoteRigs: Map<string, RemoteRigEntry>;
@@ -276,6 +336,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     dustEmitAccum: number;
     lastResetTrigger: number;
     lastRecoverTrigger: number;
+    lastBonusTrigger: number;
   } | null>(null);
 
   // Initialize Three.js once
@@ -441,6 +502,34 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     dustMesh.instanceMatrix.needsUpdate = true;
     scene.add(dustMesh);
 
+    const spawnNpcForCity = (targetCity: CityWorldData): RedBullNpcHandle | null => {
+      const path = targetCity.circuitPath && targetCity.circuitPath.length >= 6
+        ? targetCity.circuitPath
+        : targetCity.checkpoints.map((c) => ({ x: c.x, z: c.z }));
+      if (path.length < 3) return null;
+      const midIdx = Math.floor((path.length - 1) * 0.48);
+      const prevPt = path[Math.max(0, midIdx - 1)];
+      const midPt = path[midIdx];
+      const nextPt = path[Math.min(path.length - 1, midIdx + 1)];
+      const tx = nextPt.x - prevPt.x;
+      const tz = nextPt.z - prevPt.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const rightX = -tz / tLen;
+      const rightZ = tx / tLen;
+      // Place slightly off the trail centerline ("casi a mitad de la ruta, no tan pegado")
+      const npcX = midPt.x + rightX * 2.55;
+      const npcZ = midPt.z + rightZ * 2.55;
+      const npcY = sampleRideSurfaceHeight(targetCity.elevation, targetCity.roads, npcX, npcZ);
+      const faceYaw = Math.atan2(rightX, rightZ);
+      const npc = createRedBullNpcRig(npcX, npcY, npcZ, faceYaw, 4.5);
+      scene.add(npc.group);
+      return npc;
+    };
+
+    const redBullNpc = spawnNpcForCity(initialCity);
+    const flyingCans: FlyingCanEntity[] = [];
+    const bananaPeels: BananaPeelEntity[] = [];
+
     sceneRefs.current = {
       scene,
       renderer,
@@ -451,6 +540,9 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       textures,
       skyDome,
       builtCity,
+      redBullNpc,
+      flyingCans,
+      bananaPeels,
       bikeRig,
       bikeState,
       remoteRigs,
@@ -461,6 +553,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       dustEmitAccum: 0,
       lastResetTrigger: gearCommandRef.current.resetTrigger,
       lastRecoverTrigger: gearCommandRef.current.recoverTrigger,
+      lastBonusTrigger: gearCommandRef.current.bonusTrigger,
     };
 
     // Keyboard input handling
@@ -495,12 +588,18 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           onCameraCycleRef.current();
         } else if (code === 'KeyH') {
           onToggleDockRef.current();
+        } else if (code === 'KeyG') {
+          onToggleAutoGearRef.current();
         } else if (code === 'KeyR') {
           gearCommandRef.current.recoverTrigger += 1;
         } else if (code === 'KeyZ') {
           gearCommandRef.current.elbowDir = -1;
         } else if (code === 'KeyX') {
           gearCommandRef.current.elbowDir = 1;
+        } else if (code === 'KeyF' || code === 'KeyJ') {
+          gearCommandRef.current.bonusTrigger += 1;
+        } else if (code === 'Space') {
+          onBrakeCancelAutoPedalRef.current?.();
         }
       }
       keysDown.add(code);
@@ -560,6 +659,61 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
       const currentCity = cityRef.current;
       const st = refs.bikeState;
+      st.autoGear = autoGearRef.current;
+
+      // Helper to dispose mesh group safely
+      const disposeMeshGroup = (grp: THREE.Object3D) => {
+        grp.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) {
+              obj.material.forEach((m) => m.dispose());
+            } else {
+              obj.material.dispose();
+            }
+          }
+        });
+      };
+
+      const emitImpactDust = (cx: number, cy: number, cz: number, count = 12) => {
+        for (let k = 0; k < count; k++) {
+          const p = refs.dustParticles[refs.dustCursor];
+          refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
+          const ang = (k / count) * Math.PI * 2 + Math.random() * 0.4;
+          const spd = 1.6 + Math.random() * 2.8;
+          p.active = true;
+          p.x = cx + Math.cos(ang) * 0.35;
+          p.y = cy + 0.22;
+          p.z = cz + Math.sin(ang) * 0.35;
+          p.vx = Math.cos(ang) * spd;
+          p.vy = 1.5 + Math.random() * 1.8;
+          p.vz = Math.sin(ang) * spd;
+          p.age = 0;
+          p.life = 0.55 + Math.random() * 0.35;
+          p.baseScale = 1.15 + Math.random() * 0.9;
+        }
+      };
+
+      const emitSyncSnapshot = () => {
+        if (!matchIdRef.current || st.circuitFinished) return;
+        lastNetEmit = elapsed;
+        onLivePositionSyncRef.current?.({
+          x: st.x,
+          y: st.y + st.jumpHeight,
+          z: st.z,
+          heading: st.heading,
+          pitchAngle: st.pitchAngle,
+          speed: st.speed,
+          checkpointIndex: st.currentCheckpointIndex,
+          elbowDir: st.elbowSide,
+          elbowWide: st.wideElbowTimer > 0,
+          isSpinning360: st.spin360Timer > 0,
+          canThrowSeq: st.canThrowSeq,
+          bananaSeq: st.bananaSeq,
+          bananaX: st.lastBananaX,
+          bananaZ: st.lastBananaZ,
+        });
+      };
 
       // Apply external gear / reset / recover commands
       if (gearCommandRef.current.delta !== 0) {
@@ -569,6 +723,17 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       if (gearCommandRef.current.resetTrigger !== refs.lastResetTrigger) {
         refs.lastResetTrigger = gearCommandRef.current.resetTrigger;
         Object.assign(st, createInitialBikeState(currentCity));
+        st.autoGear = autoGearRef.current;
+        for (const c of refs.flyingCans) {
+          refs.scene.remove(c.mesh);
+          disposeMeshGroup(c.mesh);
+        }
+        refs.flyingCans.length = 0;
+        for (const b of refs.bananaPeels) {
+          refs.scene.remove(b.mesh);
+          disposeMeshGroup(b.mesh);
+        }
+        refs.bananaPeels.length = 0;
       }
       if (gearCommandRef.current.recoverTrigger !== refs.lastRecoverTrigger) {
         refs.lastRecoverTrigger = gearCommandRef.current.recoverTrigger;
@@ -586,11 +751,78 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           st.washoutMeter = 0;
           st.crashTimer = 0;
           st.crashReason = null;
+          st.jumpHeight = 0;
+          st.jumpVel = 0;
+          st.spin360Timer = 0;
+          st.spin360Angle = 0;
         }
       }
 
       const menuOpen = isMenuActiveRef.current;
       const countdownLock = countdownActiveRef.current;
+
+      // Activate usable Red Bull bonus (Double Jump / Throw Can / Drop Concha de Cambur)
+      if (gearCommandRef.current.bonusTrigger !== refs.lastBonusTrigger) {
+        refs.lastBonusTrigger = gearCommandRef.current.bonusTrigger;
+        if (!menuOpen && !countdownLock && !st.circuitFinished && st.crashTimer <= 0) {
+          if (st.activeBonus === 'double_jump') {
+            if (triggerBikeJump(st)) {
+              audioEngine.playJump();
+              emitSyncSnapshot();
+            }
+          } else if (st.activeBonus === 'can_throw' && st.bonusCharges > 0) {
+            st.bonusCharges = 0;
+            st.activeBonus = null;
+            st.canThrowSeq += 1;
+            const fx = -Math.sin(st.heading);
+            const fz = -Math.cos(st.heading);
+            const projSpeed = Math.max(24, st.speed + 18);
+            const canMesh = createRedBullCanMesh(1.65);
+            const startX = st.x + fx * 1.1;
+            const startZ = st.z + fz * 1.1;
+            const startY = st.y + st.jumpHeight + 1.05;
+            canMesh.position.set(startX, startY, startZ);
+            refs.scene.add(canMesh);
+            refs.flyingCans.push({
+              mesh: canMesh,
+              x: startX,
+              y: startY,
+              z: startZ,
+              vx: fx * projSpeed,
+              vz: fz * projSpeed,
+              age: 0,
+              life: 2.3,
+              fromLocal: true,
+            });
+            audioEngine.playCanThrow();
+            emitSyncSnapshot();
+          } else if (st.activeBonus === 'banana_peel' && st.bonusCharges > 0) {
+            st.bonusCharges = 0;
+            st.activeBonus = null;
+            const fx = -Math.sin(st.heading);
+            const fz = -Math.cos(st.heading);
+            const bx = st.x - fx * 1.85;
+            const bz = st.z - fz * 1.85;
+            const by = sampleRideSurfaceHeight(currentCity.elevation, currentCity.roads, bx, bz);
+            st.bananaSeq += 1;
+            st.lastBananaX = bx;
+            st.lastBananaZ = bz;
+            const peelMesh = createBananaPeelMesh();
+            peelMesh.position.set(bx, by, bz);
+            refs.scene.add(peelMesh);
+            refs.bananaPeels.push({
+              mesh: peelMesh,
+              x: bx,
+              y: by,
+              z: bz,
+              age: 0,
+              fromLocal: true,
+            });
+            audioEngine.playElbowSwing();
+            emitSyncSnapshot();
+          }
+        }
+      }
 
       if (gearCommandRef.current.elbowDir !== 0) {
         const reqSide = gearCommandRef.current.elbowDir;
@@ -598,11 +830,15 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         if (!menuOpen && !countdownLock && (reqSide === -1 || reqSide === 1)) {
           if (triggerElbowStrike(st, reqSide)) {
             audioEngine.playElbowSwing();
-            // Immediate feedback if an opponent is within lateral elbow reach
+            const isWide = st.wideElbowTimer > 0;
+            const maxDist = isWide ? 5.6 : 2.65;
+            const maxLon = isWide ? 3.8 : 1.9;
             const rx = Math.cos(st.heading);
             const rz = -Math.sin(st.heading);
             const fx = -Math.sin(st.heading);
             const fz = -Math.cos(st.heading);
+            let hitsCount = 0;
+            const maxHits = isWide ? 3 : 1;
             for (const rp of remotePlayersRef.current) {
               if (rp.abandoned || rp.finished) continue;
               const dx = rp.x - st.x;
@@ -610,24 +846,17 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
               const dist = Math.hypot(dx, dz);
               const lateral = dx * rx + dz * rz;
               const longitudinal = dx * fx + dz * fz;
-              if (dist < 2.65 && Math.abs(longitudinal) < 1.9 && lateral * reqSide > -0.35) {
-                audioEngine.playElbowImpact();
-                break;
+              const sideMatch = isWide || lateral * reqSide > -0.35;
+              if (dist < maxDist && Math.abs(longitudinal) < maxLon && sideMatch) {
+                hitsCount += 1;
+                if (hitsCount === 1) {
+                  audioEngine.playElbowImpact();
+                }
+                emitImpactDust(rp.x, rp.y, rp.z, 10);
+                if (hitsCount >= maxHits) break;
               }
             }
-            if (matchIdRef.current && !st.circuitFinished) {
-              lastNetEmit = elapsed;
-              onLivePositionSyncRef.current?.({
-                x: st.x,
-                y: st.y,
-                z: st.z,
-                heading: st.heading,
-                pitchAngle: st.pitchAngle,
-                speed: st.speed,
-                checkpointIndex: st.currentCheckpointIndex,
-                elbowDir: st.elbowSide,
-              });
-            }
+            emitSyncSnapshot();
           }
         }
       }
@@ -683,23 +912,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
         if (st.justCrashed) {
           audioEngine.playCrash();
-          // Burst of impact dirt dust around the fallen bike
-          for (let k = 0; k < 14; k++) {
-            const p = refs.dustParticles[refs.dustCursor];
-            refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
-            const ang = (k / 14) * Math.PI * 2 + Math.random() * 0.4;
-            const spd = 1.6 + Math.random() * 2.8;
-            p.active = true;
-            p.x = st.x + Math.cos(ang) * 0.35;
-            p.y = st.y + 0.22;
-            p.z = st.z + Math.sin(ang) * 0.35;
-            p.vx = Math.cos(ang) * spd;
-            p.vy = 1.5 + Math.random() * 1.8;
-            p.vz = Math.sin(ang) * spd;
-            p.age = 0;
-            p.life = 0.55 + Math.random() * 0.35;
-            p.baseScale = 1.15 + Math.random() * 0.9;
-          }
+          emitImpactDust(st.x, st.y, st.z, 14);
         } else if (st.justHitCheckpoint) {
           audioEngine.playCheckpoint(false);
         } else if (st.justFinishedCircuit) {
@@ -720,9 +933,125 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           });
         }
 
-        // Emit rear-tire gravel dust stream while drifting
-        if (!st.circuitFinished && st.crashTimer <= 0 && st.driftIntensity > 0.26 && Math.abs(st.speed) > 4.2) {
-          refs.dustEmitAccum += dt * (18 + st.driftIntensity * 28);
+        // Red Bull NPC Auto-Pickup near route midpoint
+        if (refs.redBullNpc) {
+          refs.redBullNpc.update(elapsed, st.npcPickupCooldown > 0);
+          if (
+            !st.circuitFinished &&
+            st.crashTimer <= 0 &&
+            st.npcPickupCooldown <= 0 &&
+            Math.hypot(st.x - refs.redBullNpc.x, st.z - refs.redBullNpc.z) < refs.redBullNpc.pickupRadius
+          ) {
+            st.npcPickupCooldown = 11.0;
+            const pool = [
+              'can_throw',
+              'speed_boost',
+              'wide_elbow',
+              'double_jump',
+              'banana_peel',
+            ] as const;
+            const picked = pool[Math.floor(Math.random() * pool.length)];
+            st.activeBonus = picked;
+            st.speedBoostTimer = 0;
+            st.wideElbowTimer = 0;
+            st.bonusCharges = 0;
+            if (picked === 'speed_boost') {
+              st.speedBoostTimer = SPEED_BOOST_DURATION;
+            } else if (picked === 'wide_elbow') {
+              st.wideElbowTimer = WIDE_ELBOW_DURATION;
+            } else if (picked === 'double_jump') {
+              st.bonusCharges = 2;
+            } else {
+              st.bonusCharges = 1;
+            }
+            audioEngine.playPowerupPickup();
+          }
+        }
+
+        // Advance flying Red Bull cans & collision
+        for (let i = refs.flyingCans.length - 1; i >= 0; i--) {
+          const can = refs.flyingCans[i];
+          can.age += dt;
+          can.x += can.vx * dt;
+          can.z += can.vz * dt;
+          const groundY = sampleRideSurfaceHeight(currentCity.elevation, currentCity.roads, can.x, can.z);
+          can.y = groundY + 0.95 + Math.sin(can.age * 8) * 0.14;
+          can.mesh.position.set(can.x, can.y, can.z);
+          can.mesh.rotation.x += dt * 11;
+          can.mesh.rotation.z += dt * 7;
+
+          let removeCan = can.age >= can.life;
+          if (!removeCan && !can.fromLocal && !st.circuitFinished) {
+            if (Math.hypot(st.x - can.x, st.z - can.z) < 1.85) {
+              if (applyRedBullCanHit(st, can.x, can.z)) {
+                audioEngine.playCrash();
+                emitImpactDust(st.x, st.y, st.z, 12);
+                removeCan = true;
+              }
+            }
+          } else if (!removeCan && can.fromLocal) {
+            for (const rp of remotePlayersRef.current) {
+              if (rp.abandoned || rp.finished) continue;
+              if (Math.hypot(rp.x - can.x, rp.z - can.z) < 1.95 && rp.y - groundY < 0.5) {
+                audioEngine.playElbowImpact();
+                emitImpactDust(rp.x, rp.y, rp.z, 12);
+                removeCan = true;
+                break;
+              }
+            }
+          }
+
+          if (removeCan) {
+            refs.scene.remove(can.mesh);
+            disposeMeshGroup(can.mesh);
+            refs.flyingCans.splice(i, 1);
+          }
+        }
+
+        // Advance dropped Conchas de Cambur (banana peels) & trigger 360° spin
+        for (let i = refs.bananaPeels.length - 1; i >= 0; i--) {
+          const peel = refs.bananaPeels[i];
+          peel.age += dt;
+          peel.mesh.rotation.y += dt * 0.9;
+
+          let removePeel = peel.age > 35;
+          if (!removePeel && !st.circuitFinished) {
+            const minAge = peel.fromLocal ? 1.25 : 0.25;
+            if (peel.age >= minAge && Math.hypot(st.x - peel.x, st.z - peel.z) < 1.6) {
+              if (triggerBananaSpin(st)) {
+                audioEngine.playBananaSlip();
+                emitImpactDust(peel.x, peel.y, peel.z, 8);
+                removePeel = true;
+              }
+            }
+          }
+          if (!removePeel && peel.age >= 0.35) {
+            for (const rp of remotePlayersRef.current) {
+              if (rp.abandoned || rp.finished) continue;
+              if (Math.hypot(rp.x - peel.x, rp.z - peel.z) < 1.55 && rp.y - peel.y < 0.45) {
+                emitImpactDust(peel.x, peel.y, peel.z, 6);
+                removePeel = true;
+                break;
+              }
+            }
+          }
+
+          if (removePeel) {
+            refs.scene.remove(peel.mesh);
+            disposeMeshGroup(peel.mesh);
+            refs.bananaPeels.splice(i, 1);
+          }
+        }
+
+        // Emit rear-tire gravel dust stream while drifting or Speed Boosting
+        if (
+          !st.circuitFinished &&
+          st.crashTimer <= 0 &&
+          st.jumpHeight <= 0.15 &&
+          ((st.driftIntensity > 0.26 && Math.abs(st.speed) > 4.2) || st.speedBoostTimer > 0)
+        ) {
+          const emitIntensity = st.speedBoostTimer > 0 ? 0.85 : st.driftIntensity;
+          refs.dustEmitAccum += dt * (18 + emitIntensity * 28);
           const rearYaw = st.heading + st.driftYaw;
           const rearX = st.x + Math.sin(rearYaw) * 0.62;
           const rearZ = st.z + Math.cos(rearYaw) * 0.62;
@@ -735,26 +1064,16 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             p.y = st.y + 0.14;
             p.z = rearZ + (Math.random() - 0.5) * 0.22;
             p.vx = -st.velX * 0.14 + (Math.random() - 0.5) * 1.2;
-            p.vy = 0.65 + st.driftIntensity * 0.9 + Math.random() * 0.5;
+            p.vy = 0.65 + emitIntensity * 0.9 + Math.random() * 0.5;
             p.vz = -st.velZ * 0.14 + (Math.random() - 0.5) * 1.2;
             p.age = 0;
-            p.life = 0.35 + st.driftIntensity * 0.28;
-            p.baseScale = 0.65 + st.driftIntensity * 0.85;
+            p.life = 0.35 + emitIntensity * 0.28;
+            p.baseScale = 0.65 + emitIntensity * 0.85;
           }
         }
 
         if (matchIdRef.current && !st.circuitFinished && elapsed - lastNetEmit > 0.22) {
-          lastNetEmit = elapsed;
-          onLivePositionSyncRef.current?.({
-            x: st.x,
-            y: st.y,
-            z: st.z,
-            heading: st.heading,
-            pitchAngle: st.pitchAngle,
-            speed: st.speed,
-            checkpointIndex: st.currentCheckpointIndex,
-            elbowDir: st.elbowSide,
-          });
+          emitSyncSnapshot();
         }
 
         audioEngine.update(
@@ -809,7 +1128,13 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         steerAngle: st.steerAngle,
         leanAngle: st.leanAngle,
         driftYaw: st.driftYaw,
-        sprintFactor: !menuOpen && input.sprint && input.forward && st.stamina > 3 ? 1 : 0,
+        spin360Angle: st.spin360Angle,
+        jumpHeight: st.jumpHeight,
+        wideElbowActive: st.wideElbowTimer > 0,
+        sprintFactor:
+          !menuOpen && (input.sprint || st.speedBoostTimer > 0) && input.forward && st.stamina > 3
+            ? 1
+            : 0,
         isNightOrSunset: timeOfDayRef.current !== 'morning',
         elbowStrikeSide: st.elbowSide,
         elbowStrikeProgress:
@@ -900,7 +1225,12 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             crankAngle: 0,
             elbowSide: 0,
             elbowTimer: 0,
+            elbowWide: Boolean(rp.elbowWide),
             lastSyncedElbowDir: rp.elbowDir ?? 0,
+            isSpinning360: Boolean(rp.isSpinning360),
+            spin360Angle: 0,
+            lastCanThrowSeq: rp.canThrowSeq ?? 0,
+            lastBananaSeq: rp.bananaSeq ?? 0,
           };
           refs.remoteRigs.set(rp.uid, entry);
         } else {
@@ -910,6 +1240,67 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           entry.targetHeading = rp.heading;
           entry.targetPitch = rp.pitchAngle;
           entry.targetSpeed = rp.speed;
+          entry.elbowWide = Boolean(rp.elbowWide);
+          entry.isSpinning360 = Boolean(rp.isSpinning360);
+        }
+
+        // Detect remote thrown Red Bull can
+        const rpCanSeq = rp.canThrowSeq ?? 0;
+        if (rpCanSeq > entry.lastCanThrowSeq) {
+          entry.lastCanThrowSeq = rpCanSeq;
+          const fx = -Math.sin(entry.curHeading);
+          const fz = -Math.cos(entry.curHeading);
+          const projSpeed = Math.max(24, entry.targetSpeed + 18);
+          const canMesh = createRedBullCanMesh(1.65);
+          const startX = entry.curX + fx * 1.1;
+          const startZ = entry.curZ + fz * 1.1;
+          const startY = entry.curY + 1.05;
+          canMesh.position.set(startX, startY, startZ);
+          refs.scene.add(canMesh);
+          refs.flyingCans.push({
+            mesh: canMesh,
+            x: startX,
+            y: startY,
+            z: startZ,
+            vx: fx * projSpeed,
+            vz: fz * projSpeed,
+            age: 0,
+            life: 2.3,
+            fromLocal: false,
+          });
+          audioEngine.playCanThrow();
+        }
+
+        // Detect remote dropped Concha de Cambur
+        const rpBananaSeq = rp.bananaSeq ?? 0;
+        if (rpBananaSeq > entry.lastBananaSeq) {
+          entry.lastBananaSeq = rpBananaSeq;
+          const bx = rp.bananaX ?? entry.curX;
+          const bz = rp.bananaZ ?? entry.curZ;
+          const by = sampleRideSurfaceHeight(currentCity.elevation, currentCity.roads, bx, bz);
+          const peelMesh = createBananaPeelMesh();
+          peelMesh.position.set(bx, by, bz);
+          refs.scene.add(peelMesh);
+          refs.bananaPeels.push({
+            mesh: peelMesh,
+            x: bx,
+            y: by,
+            z: bz,
+            age: 0,
+            fromLocal: false,
+          });
+        }
+
+        // If a rival (or local player) is spinning 360° from banana peel and touches the other, ONLY slow down (no crash)
+        if (
+          !countdownLock &&
+          !st.circuitFinished &&
+          (entry.isSpinning360 || st.spin360Timer > 0) &&
+          Math.hypot(st.x - entry.curX, st.z - entry.curZ) < 1.95
+        ) {
+          if (applySpinTouchSlow(st, entry.curX, entry.curZ)) {
+            audioEngine.playElbowImpact();
+          }
         }
 
         const rpElbowDir: -1 | 0 | 1 = rp.elbowDir === -1 || rp.elbowDir === 1 ? rp.elbowDir : 0;
@@ -918,7 +1309,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           entry.elbowTimer = ELBOW_STRIKE_DURATION;
           audioEngine.playElbowSwing();
 
-          // Check if local rider is within lateral elbow reach of this opponent
+          // Check if local rider is within lateral (or wide-buff) elbow reach of this opponent
           if (!countdownLock && !st.circuitFinished) {
             const dx = st.x - entry.curX;
             const dz = st.z - entry.curZ;
@@ -929,32 +1320,21 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             const fz = -Math.cos(entry.curHeading);
             const lateral = dx * rx + dz * rz;
             const longitudinal = dx * fx + dz * fz;
-            if (dist < 2.65 && Math.abs(longitudinal) < 1.9 && lateral * rpElbowDir > -0.35) {
+            const maxDist = entry.elbowWide ? 5.6 : 2.65;
+            const maxLon = entry.elbowWide ? 3.8 : 1.9;
+            const sideMatch = entry.elbowWide || lateral * rpElbowDir > -0.35;
+            if (dist < maxDist && Math.abs(longitudinal) < maxLon && sideMatch) {
               const hitResult = applyOpponentElbowHit(
                 st,
                 entry.curX,
                 entry.curZ,
                 entry.targetSpeed,
-                rpElbowDir
+                rpElbowDir,
+                entry.elbowWide
               );
               if (hitResult === 'crashed') {
                 audioEngine.playCrash();
-                for (let k = 0; k < 12; k++) {
-                  const p = refs.dustParticles[refs.dustCursor];
-                  refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
-                  const ang = (k / 12) * Math.PI * 2 + Math.random() * 0.4;
-                  const spd = 1.6 + Math.random() * 2.5;
-                  p.active = true;
-                  p.x = st.x + Math.cos(ang) * 0.35;
-                  p.y = st.y + 0.22;
-                  p.z = st.z + Math.sin(ang) * 0.35;
-                  p.vx = Math.cos(ang) * spd;
-                  p.vy = 1.4 + Math.random() * 1.6;
-                  p.vz = Math.sin(ang) * spd;
-                  p.age = 0;
-                  p.life = 0.55 + Math.random() * 0.3;
-                  p.baseScale = 1.1 + Math.random() * 0.8;
-                }
+                emitImpactDust(st.x, st.y, st.z, 12);
               } else if (hitResult === 'slowed') {
                 audioEngine.playElbowImpact();
               }
@@ -968,6 +1348,11 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           if (entry.elbowTimer <= 0) {
             entry.elbowSide = 0;
           }
+        }
+        if (entry.isSpinning360) {
+          entry.spin360Angle += dt * Math.PI * 4.5;
+        } else {
+          entry.spin360Angle = 0;
         }
 
         entry.curX = THREE.MathUtils.damp(entry.curX, entry.targetX, 9, dt);
@@ -989,6 +1374,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           crankAngle: entry.crankAngle,
           steerAngle: 0,
           leanAngle: 0,
+          spin360Angle: entry.spin360Angle,
+          wideElbowActive: entry.elbowWide,
           sprintFactor: entry.targetSpeed > 15 ? 0.8 : 0,
           isNightOrSunset: timeOfDayRef.current !== 'morning',
           elbowStrikeSide: entry.elbowSide,
@@ -1187,6 +1574,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           slopePercent: Math.round(st.slopePercent),
           altitudeMeters: Math.round(currentCity.elevation.minRealElevation + st.y),
           gear: st.gear,
+          autoGear: st.autoGear,
           cadenceRpm: st.cadenceRpm,
           stamina: Math.round(st.stamina),
           distanceMeters: Math.round(st.distanceMeters),
@@ -1205,6 +1593,16 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           crashReason: st.crashReason,
           elbowSide: st.elbowSide,
           elbowCooldownRatio: Math.min(1, st.elbowCooldown / ELBOW_STRIKE_COOLDOWN),
+          activeBonus: st.activeBonus,
+          bonusCharges: st.bonusCharges,
+          bonusTimer:
+            st.activeBonus === 'speed_boost'
+              ? st.speedBoostTimer
+              : st.activeBonus === 'wide_elbow'
+              ? st.wideElbowTimer
+              : 0,
+          spin360Timer: st.spin360Timer,
+          isAirborne: st.jumpHeight > 0.05,
         });
       }
 
@@ -1232,6 +1630,33 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
       if (sceneRefs.current?.builtCity) {
         sceneRefs.current.builtCity.dispose();
+      }
+      if (sceneRefs.current?.redBullNpc) {
+        sceneRefs.current.redBullNpc.dispose();
+      }
+      if (sceneRefs.current?.flyingCans) {
+        for (const c of sceneRefs.current.flyingCans) {
+          c.mesh.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.geometry.dispose();
+              if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+              else obj.material.dispose();
+            }
+          });
+        }
+        sceneRefs.current.flyingCans.length = 0;
+      }
+      if (sceneRefs.current?.bananaPeels) {
+        for (const b of sceneRefs.current.bananaPeels) {
+          b.mesh.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.geometry.dispose();
+              if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+              else obj.material.dispose();
+            }
+          });
+        }
+        sceneRefs.current.bananaPeels.length = 0;
       }
       if (sceneRefs.current?.skyDome) {
         sceneRefs.current.skyDome.dispose();
@@ -1267,12 +1692,39 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       refs.scene.remove(refs.builtCity.group);
       refs.builtCity.dispose();
     }
+    if (refs.redBullNpc) {
+      refs.scene.remove(refs.redBullNpc.group);
+      refs.redBullNpc.dispose();
+      refs.redBullNpc = null;
+    }
 
     const nextBuilt = buildCityScene(city, refs.textures);
     refs.scene.add(nextBuilt.group);
     refs.builtCity = nextBuilt;
 
+    const path = city.circuitPath && city.circuitPath.length >= 6
+      ? city.circuitPath
+      : city.checkpoints.map((c) => ({ x: c.x, z: c.z }));
+    if (path.length >= 3) {
+      const midIdx = Math.floor((path.length - 1) * 0.48);
+      const prevPt = path[Math.max(0, midIdx - 1)];
+      const midPt = path[midIdx];
+      const nextPt = path[Math.min(path.length - 1, midIdx + 1)];
+      const tx = nextPt.x - prevPt.x;
+      const tz = nextPt.z - prevPt.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const rightX = -tz / tLen;
+      const rightZ = tx / tLen;
+      const npcX = midPt.x + rightX * 2.55;
+      const npcZ = midPt.z + rightZ * 2.55;
+      const npcY = sampleRideSurfaceHeight(city.elevation, city.roads, npcX, npcZ);
+      const npc = createRedBullNpcRig(npcX, npcY, npcZ, Math.atan2(rightX, rightZ), 4.5);
+      refs.scene.add(npc.group);
+      refs.redBullNpc = npc;
+    }
+
     Object.assign(refs.bikeState, createInitialBikeState(city));
+    refs.bikeState.autoGear = autoGearRef.current;
     refs.bikeRig.root.position.set(refs.bikeState.x, refs.bikeState.y, refs.bikeState.z);
     refs.bikeRig.root.rotation.set(refs.bikeState.pitchAngle, refs.bikeState.heading, 0);
 
@@ -1313,7 +1765,30 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       baseState.y = spawn.y;
       baseState.z = spawn.z;
       baseState.heading = spawn.heading;
+      baseState.autoGear = autoGearRef.current;
       Object.assign(refs.bikeState, baseState);
+      for (const c of refs.flyingCans) {
+        refs.scene.remove(c.mesh);
+        c.mesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+            else obj.material.dispose();
+          }
+        });
+      }
+      refs.flyingCans.length = 0;
+      for (const b of refs.bananaPeels) {
+        refs.scene.remove(b.mesh);
+        b.mesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+            else obj.material.dispose();
+          }
+        });
+      }
+      refs.bananaPeels.length = 0;
       refs.bikeRig.root.position.set(refs.bikeState.x, refs.bikeState.y, refs.bikeState.z);
       refs.bikeRig.root.rotation.set(refs.bikeState.pitchAngle, refs.bikeState.heading, 0);
       const fx = -Math.sin(refs.bikeState.heading);
