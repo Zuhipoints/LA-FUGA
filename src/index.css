@@ -23,3 +23,126 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes turbo-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes turbo-streaks {
+  0% {
+    transform: rotate(0deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(360deg) scale(1.06);
+  }
+}
+
+@keyframes cambur-swirl {
+  0% {
+    transform: rotate(0deg) scale(1.04);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.1);
+  }
+  100% {
+    transform: rotate(360deg) scale(1.04);
+  }
+}
+
+@keyframes glory-rays {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes glory-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes glory-row-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes glory-confetti {
+  0% {
+    opacity: 0;
+    transform: translateY(-18px) rotate(0deg);
+  }
+  18% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(150px) rotate(260deg);
+  }
+}
+
+.animate-turbo-pulse {
+  animation: turbo-pulse 0.7s ease-in-out infinite;
+}
+
+.animate-turbo-streaks {
+  animation: turbo-streaks 1.8s linear infinite;
+}
+
+.animate-cambur-swirl {
+  animation: cambur-swirl 1.15s linear infinite;
+}
+
+.animate-glory-rays {
+  animation: glory-rays 12s linear infinite;
+}
+
+.animate-glory-pop {
+  animation: glory-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-glory-row {
+  animation: glory-row-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-glory-confetti {
+  animation: glory-confetti 2.4s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-turbo-pulse,
+  .animate-turbo-streaks,
+  .animate-cambur-swirl,
+  .animate-glory-rays,
+  .animate-glory-pop,
+  .animate-glory-row,
+  .animate-glory-confetti {
+    animation: none !important;
+  }
+}
+

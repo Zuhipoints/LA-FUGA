@@ -6,17 +6,21 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
+  Crown,
   Flag,
   LogOut,
+  Medal,
   Minus,
   Moon,
   Plus,
   RotateCcw,
+  Sparkles,
   Sun,
   Sunset,
   Trophy,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { BikeAudioEngine } from './audio/bikeAudio';
 import { BikeWorldCanvas } from './components/BikeWorldCanvas';
@@ -964,9 +968,9 @@ export default function App() {
       .sort((a, b) => a.gridPos - b.gridPos);
   }, [activeMatchId, matchPlayers, randomizedSlotMap]);
 
-  // Compute live multiplayer race standing (1..N)
-  const liveStanding = useMemo(() => {
-    if (!activeMatchId || !authUser || matchPlayers.length === 0) return null;
+  // Compute live multiplayer race standing (1..N) and sorted table rows
+  const multiplayerStandingsRows = useMemo(() => {
+    if (!activeMatchId || !authUser || matchPlayers.length === 0) return [];
     const active = matchPlayers.filter((p) => !p.abandoned);
     const sorted = [...active].sort((a, b) => {
       if (a.finished && b.finished) return a.finishOrder - b.finishOrder;
@@ -976,12 +980,97 @@ export default function App() {
       const bCp = b.uid === authUser.uid ? telemetry.currentCheckpointIndex : b.checkpointIndex;
       return bCp - aCp;
     });
-    const idx = sorted.findIndex((p) => p.uid === authUser.uid);
+    return sorted.map((p, index) => ({
+      uid: p.uid,
+      rank: index + 1,
+      name: p.displayName,
+      team: p.team,
+      isLocal: p.uid === authUser.uid,
+      finished: p.finished,
+      finishOrder: p.finishOrder,
+      checkpointIndex:
+        p.uid === authUser.uid ? telemetry.currentCheckpointIndex : p.checkpointIndex,
+      prizeCoins:
+        index === 0 && activeMatch ? getPrizeForPlacement(activeMatch.phaseSize, 1) : 0,
+    }));
+  }, [activeMatchId, authUser, matchPlayers, telemetry.currentCheckpointIndex, activeMatch]);
+
+  const liveStanding = useMemo(() => {
+    if (!activeMatchId || !authUser || multiplayerStandingsRows.length === 0) return null;
+    const idx = multiplayerStandingsRows.findIndex((p) => p.uid === authUser.uid);
     return {
       rank: idx >= 0 ? idx + 1 : 1,
-      total: active.length,
+      total: multiplayerStandingsRows.length,
     };
-  }, [activeMatchId, authUser, matchPlayers, telemetry.currentCheckpointIndex]);
+  }, [activeMatchId, authUser, multiplayerStandingsRows]);
+
+  // Compute live Solo Practice standings (Player vs 8/10 Bot)
+  const soloStandingsRows = useMemo(() => {
+    if (activeMatchId || inMenu || !telemetry.practiceBot) return [];
+    const playerName = profile?.displayName || authUser?.displayName || 'Tú';
+    const playerFinished = raceCompleted || telemetry.circuitFinished;
+    const playerTime = finishLapSeconds > 0 ? finishLapSeconds : telemetry.elapsedSeconds;
+    const bot = telemetry.practiceBot;
+    const entries = [
+      {
+        id: 'local-player',
+        name: playerName,
+        isLocal: true,
+        isBot: false,
+        finished: playerFinished,
+        finishTimeSeconds: playerFinished ? playerTime : null,
+        checkpointIndex: telemetry.currentCheckpointIndex,
+        distanceMeters:
+          finishDistanceMeters > 0 ? finishDistanceMeters : telemetry.distanceMeters,
+        crashed: telemetry.crashed,
+      },
+      {
+        id: 'practice-bot',
+        name: bot.name,
+        isLocal: false,
+        isBot: true,
+        finished: bot.finished,
+        finishTimeSeconds: bot.finishTimeSeconds,
+        checkpointIndex: bot.checkpointIndex,
+        distanceMeters: bot.distanceMeters,
+        crashed: bot.crashed,
+      },
+    ];
+    entries.sort((a, b) => {
+      if (a.finished && b.finished) {
+        return (a.finishTimeSeconds ?? 9999) - (b.finishTimeSeconds ?? 9999);
+      }
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      if (b.checkpointIndex !== a.checkpointIndex) {
+        return b.checkpointIndex - a.checkpointIndex;
+      }
+      return b.distanceMeters - a.distanceMeters;
+    });
+    return entries.map((entry, idx) => ({
+      ...entry,
+      rank: idx + 1,
+    }));
+  }, [
+    activeMatchId,
+    inMenu,
+    telemetry.practiceBot,
+    telemetry.circuitFinished,
+    telemetry.elapsedSeconds,
+    telemetry.currentCheckpointIndex,
+    telemetry.distanceMeters,
+    telemetry.crashed,
+    profile?.displayName,
+    authUser?.displayName,
+    raceCompleted,
+    finishLapSeconds,
+    finishDistanceMeters,
+  ]);
+
+  const soloLiveRank = useMemo(() => {
+    const idx = soloStandingsRows.findIndex((r) => r.isLocal);
+    return idx >= 0 ? idx + 1 : 1;
+  }, [soloStandingsRows]);
 
   const nextCheckpoint = city.checkpoints[telemetry.currentCheckpointIndex];
   const distToNext = nextCheckpoint
@@ -1059,6 +1148,65 @@ export default function App() {
         onCameraCycle={cycleCamera}
         onToggleDock={toggleDock}
       />
+
+      {/* Fullscreen Non-Blocking Screen Effects for Red Bull Turbo & Cambur 360° */}
+      {!inMenu && !showFinishScreen && countdownSeconds <= 0 && (
+        <>
+          {telemetry.activeBonus === 'speed_boost' && telemetry.bonusTimer > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-10 overflow-hidden"
+            >
+              <div
+                className="absolute inset-0 animate-turbo-pulse"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 52%, rgba(14,165,233,0.22) 78%, rgba(56,189,248,0.52) 100%)',
+                }}
+              />
+              <div
+                className="absolute -inset-24 animate-turbo-streaks opacity-45"
+                style={{
+                  background:
+                    'repeating-conic-gradient(from 0deg, rgba(56,189,248,0) 0deg 8deg, rgba(125,211,252,0.34) 8.5deg 10deg, rgba(56,189,248,0) 10.5deg 20deg)',
+                  maskImage: 'radial-gradient(circle at center, transparent 48%, black 85%)',
+                  WebkitMaskImage:
+                    'radial-gradient(circle at center, transparent 48%, black 85%)',
+                }}
+              />
+              <div className="absolute top-16 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-300/60 text-sky-200 text-[11px] font-extrabold tracking-widest uppercase">
+                <Zap className="w-3.5 h-3.5 text-sky-300" />
+                TURBO ACTIVO
+              </div>
+            </div>
+          )}
+
+          {telemetry.spin360Timer > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-10 overflow-hidden"
+            >
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 46%, rgba(234,179,8,0.28) 76%, rgba(250,204,21,0.58) 100%)',
+                }}
+              />
+              <div
+                className="absolute -inset-20 animate-cambur-swirl opacity-55"
+                style={{
+                  background:
+                    'repeating-conic-gradient(from 0deg, rgba(250,204,21,0) 0deg 18deg, rgba(254,240,138,0.42) 20deg 26deg, rgba(250,204,21,0) 28deg 45deg)',
+                  maskImage: 'radial-gradient(circle at center, transparent 44%, black 86%)',
+                  WebkitMaskImage:
+                    'radial-gradient(circle at center, transparent 44%, black 86%)',
+                }}
+              />
+            </div>
+          )}
+        </>
+      )}
 
       {/* LA FUGA Start & Multiplayer Lobby Menu */}
       {inMenu && (
@@ -1290,8 +1438,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Multiplayer Position & Team Strip */}
-            {isMultiplayerRace && liveStanding && localMatchPlayer && (
+            {/* Live Race Standing Strip (Multiplayer OR Solo vs 8/10 Bot) */}
+            {isMultiplayerRace && liveStanding && localMatchPlayer ? (
               <div className="pointer-events-auto bg-slate-950/85 border border-white/15 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 shadow-lg flex items-center justify-between gap-3 text-[11px] sm:text-xs tabular-nums">
                 <div className="flex items-center gap-2">
                   <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -1309,7 +1457,27 @@ export default function App() {
                   </span>
                 </div>
               </div>
-            )}
+            ) : !isMultiplayerRace && telemetry.practiceBot ? (
+              <div className="pointer-events-auto bg-slate-950/85 border border-amber-400/25 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 shadow-lg flex items-center justify-between gap-3 text-[11px] sm:text-xs tabular-nums">
+                <div className="flex items-center gap-2">
+                  <Trophy
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      soloLiveRank === 1 ? 'text-amber-400' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="font-bold text-white">Posición #{soloLiveRank} / 2</span>
+                </div>
+                <span className="text-slate-300 truncate">
+                  vs <strong className="text-amber-300">{telemetry.practiceBot.name}</strong> (
+                  {telemetry.practiceBot.finished
+                    ? 'Meta'
+                    : `Ctrl ${telemetry.practiceBot.checkpointIndex + 1}/${
+                        telemetry.totalCheckpoints
+                      }`}
+                  )
+                </span>
+              </div>
+            ) : null}
 
             {/* Circuit Progress Strip */}
             {gameMode === 'circuit' && (
@@ -1366,34 +1534,76 @@ export default function App() {
         </div>
       )}
 
-      {/* Unified Race Finished Menu Modal (stops gameplay & displays Position, Play Time, Lap Time, Back to Menu) */}
+      {/* Unified "¡GLORIA!" Race Finished Standings Modal */}
       {showFinishScreen && (
-        <div className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-950/95 border border-amber-400/50 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                  {isMultiplayerRace
-                    ? `Multijugador · Fase ${activeMatch?.phaseSize ?? 3}`
-                    : 'Solo Práctica · Circuito Completado'}
+        <div className="fixed inset-0 z-40 bg-slate-950/90 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="relative w-full max-w-lg bg-slate-950/98 border border-amber-400/60 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 overflow-hidden animate-glory-pop my-auto">
+            {/* Subtle Gold Confetti Dots */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-36 overflow-hidden">
+              {[
+                { left: '10%', delay: '0s', color: '#fbbf24' },
+                { left: '24%', delay: '0.35s', color: '#38bdf8' },
+                { left: '42%', delay: '0.7s', color: '#34d399' },
+                { left: '58%', delay: '0.2s', color: '#f59e0b' },
+                { left: '76%', delay: '0.55s', color: '#f43f5e' },
+                { left: '90%', delay: '0.85s', color: '#fde047' },
+              ].map((dot, idx) => (
+                <span
+                  key={idx}
+                  className="absolute top-1 w-2 h-2 rounded-sm animate-glory-confetti"
+                  style={{
+                    left: dot.left,
+                    animationDelay: dot.delay,
+                    backgroundColor: dot.color,
+                  }}
+                />
+              ))}
+            </div>
+
+            {/* Header with Spinning ¡GLORIA! Trophy Sunburst */}
+            <div className="relative flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="relative w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-center shrink-0 overflow-hidden">
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 animate-glory-rays opacity-60"
+                    style={{
+                      background:
+                        'repeating-conic-gradient(from 0deg, rgba(251,191,36,0.35) 0deg 18deg, transparent 18deg 36deg)',
+                    }}
+                  />
+                  {(!isMultiplayerRace && soloLiveRank === 1) ||
+                  (isMultiplayerRace &&
+                    (multiplayerOutcome?.place ?? liveStanding?.rank ?? 1) === 1) ? (
+                    <Crown className="relative w-6 h-6 text-amber-300 drop-shadow" />
+                  ) : (
+                    <Trophy className="relative w-6 h-6 text-amber-400 drop-shadow" />
+                  )}
                 </div>
-                <h2 className="text-2xl font-extrabold font-display text-white mt-0.5 flex items-center gap-2">
-                  <Trophy className="w-6 h-6 text-amber-400 shrink-0" />
-                  <span>
+
+                <div>
+                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-[10px] font-black uppercase tracking-[0.18em] text-amber-300">
+                    <Sparkles className="w-3 h-3 text-amber-300" />
+                    ¡GLORIA EN LA META!
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold font-display text-white mt-1 leading-tight">
                     {isMultiplayerRace
-                      ? multiplayerOutcome
-                        ? `${multiplayerOutcome.place}º Lugar`
-                        : liveStanding
-                        ? `${liveStanding.rank}º Lugar`
-                        : 'Meta Alcanzada'
-                      : '1º Lugar · Meta'}
-                  </span>
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">{city.name}</p>
+                      ? `${multiplayerOutcome?.place ?? liveStanding?.rank ?? 1}º Lugar · Multijugador`
+                      : `${soloLiveRank}º Lugar · ${
+                          soloLiveRank === 1 ? '¡Victoria sobre el Bot!' : 'Meta Completada'
+                        }`}
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {city.name} ·{' '}
+                    {isMultiplayerRace
+                      ? `Fase ${activeMatch?.phaseSize ?? 3} Jugadores`
+                      : 'Solo Práctica vs Bot 8/10'}
+                  </p>
+                </div>
               </div>
 
               {isMultiplayerRace && multiplayerOutcome && multiplayerOutcome.prize > 0 && (
-                <div className="px-3 py-1.5 bg-amber-500/20 border border-amber-400/50 rounded-xl text-xs font-bold text-amber-300 flex items-center gap-1.5 tabular-nums shrink-0">
+                <div className="px-3 py-1.5 bg-amber-500/20 border border-amber-400/60 rounded-xl text-xs font-extrabold text-amber-300 flex items-center gap-1.5 tabular-nums shrink-0">
                   <Coins className="w-4 h-4 text-amber-400" />
                   +{multiplayerOutcome.prize.toLocaleString()}
                 </div>
@@ -1401,43 +1611,43 @@ export default function App() {
             </div>
 
             {/* Summary Stats Grid */}
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+            <div className="relative grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
                   Posición
                 </div>
-                <div className="text-lg font-extrabold font-display text-amber-300 mt-0.5 tabular-nums">
+                <div className="text-base font-extrabold font-display text-amber-300 mt-0.5 tabular-nums">
                   {isMultiplayerRace
-                    ? `#${multiplayerOutcome?.place ?? liveStanding?.rank ?? 1} / ${
+                    ? `#${multiplayerOutcome?.place ?? liveStanding?.rank ?? 1}/${
                         liveStanding?.total ?? activeMatch?.phaseSize ?? 3
                       }`
-                    : '1º (Práctica)'}
+                    : `#${soloLiveRank}/2`}
                 </div>
               </div>
 
-              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  Tiempo de Recorrido
+                  Recorrido
                 </div>
-                <div className="text-lg font-extrabold font-mono text-emerald-300 mt-0.5 tabular-nums">
+                <div className="text-base font-extrabold font-mono text-emerald-300 mt-0.5 tabular-nums">
                   {formatClock(finishLapSeconds > 0 ? finishLapSeconds : telemetry.elapsedSeconds)}
                 </div>
               </div>
 
-              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  Tiempo de Juego
+                  Tiempo Total
                 </div>
-                <div className="text-lg font-extrabold font-mono text-sky-300 mt-0.5 tabular-nums">
+                <div className="text-base font-extrabold font-mono text-sky-300 mt-0.5 tabular-nums">
                   {formatClock(finishPlaySeconds > 0 ? finishPlaySeconds : telemetry.elapsedSeconds)}
                 </div>
               </div>
 
-              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-2.5">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  Distancia Total
+                  Distancia
                 </div>
-                <div className="text-lg font-extrabold font-mono text-white mt-0.5 tabular-nums">
+                <div className="text-base font-extrabold font-mono text-white mt-0.5 tabular-nums">
                   {(
                     (finishDistanceMeters > 0 ? finishDistanceMeters : telemetry.distanceMeters) /
                     1000
@@ -1447,27 +1657,118 @@ export default function App() {
               </div>
             </div>
 
-            {/* Multiplayer Single-Winner Podium Breakdown */}
-            {isMultiplayerRace && activeMatch && (
-              <div className="space-y-1.5 text-xs bg-slate-900/70 border border-white/10 rounded-xl p-3">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                  Ganador Único de la Carrera
-                </div>
-                {activeMatch.winner1Name ? (
-                  <div className="flex justify-between text-amber-300 font-semibold">
-                    <span>1º {activeMatch.winner1Name}</span>
-                    <span>
-                      {getPrizeForPlacement(activeMatch.phaseSize, 1).toLocaleString()} monedas
-                    </span>
-                  </div>
-                ) : (
-                  <div className="text-slate-400">Registrando ganador oficial...</div>
-                )}
+            {/* Animated ¡GLORIA! Standings Table */}
+            <div className="relative space-y-2 bg-slate-900/80 border border-white/10 rounded-xl p-3">
+              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-amber-300">
+                <span className="flex items-center gap-1.5">
+                  <Medal className="w-3.5 h-3.5 text-amber-400" />
+                  Tabla de Posiciones · ¡GLORIA!
+                </span>
+                <span className="text-slate-400 font-medium">
+                  {isMultiplayerRace ? 'Premio al 1º Lugar' : 'Duelo de Práctica'}
+                </span>
               </div>
-            )}
+
+              {isMultiplayerRace ? (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                  {multiplayerStandingsRows.map((row, idx) => (
+                    <div
+                      key={row.uid}
+                      style={{ animationDelay: `${idx * 80}ms` }}
+                      className={`animate-glory-row flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs ${
+                        row.rank === 1
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+                          : row.isLocal
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-white'
+                          : 'bg-slate-950/75 border-white/10 text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-full font-extrabold text-[11px] flex items-center justify-center shrink-0 tabular-nums ${
+                            row.rank === 1
+                              ? 'bg-amber-400 text-slate-950'
+                              : row.rank === 2
+                              ? 'bg-slate-300 text-slate-950'
+                              : row.rank === 3
+                              ? 'bg-amber-700 text-amber-100'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {row.rank}º
+                        </span>
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: TEAM_CONFIG[row.team].colorHex }}
+                        />
+                        <span className="font-bold truncate">
+                          {row.name}
+                          {row.isLocal ? ' (Tú)' : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-[11px] tabular-nums">
+                        {row.prizeCoins > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold flex items-center gap-1">
+                            <Coins className="w-3 h-3" />
+                            {row.prizeCoins.toLocaleString()}
+                          </span>
+                        )}
+                        <span className={row.finished ? 'text-emerald-300 font-semibold' : 'text-slate-400'}>
+                          {row.finished
+                            ? 'En Meta'
+                            : `Ctrl ${row.checkpointIndex + 1}/${telemetry.totalCheckpoints}`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {soloStandingsRows.map((row, idx) => (
+                    <div
+                      key={row.id}
+                      style={{ animationDelay: `${idx * 90}ms` }}
+                      className={`animate-glory-row flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs ${
+                        row.rank === 1
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+                          : 'bg-slate-950/75 border-white/10 text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-full font-extrabold text-[11px] flex items-center justify-center shrink-0 tabular-nums ${
+                            row.rank === 1
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-slate-300 text-slate-950'
+                          }`}
+                        >
+                          {row.rank}º
+                        </span>
+                        <span className="font-bold truncate">
+                          {row.name}
+                          {row.isLocal ? ' (Tú)' : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono tabular-nums">
+                        {row.finished && row.finishTimeSeconds !== null ? (
+                          <span className="text-emerald-300 font-bold">
+                            {formatClock(row.finishTimeSeconds)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">
+                            Ctrl {row.checkpointIndex + 1}/{telemetry.totalCheckpoints} ·{' '}
+                            {Math.round(row.distanceMeters)}m
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* Action: Always return to main menu so players must form a group and pay again to ride */}
-            <div className="pt-1">
+            <div className="relative pt-1">
               <button
                 type="button"
                 onClick={handleAbandonMatch}

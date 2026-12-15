@@ -462,6 +462,8 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                             className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
                               model.id === 'pro-neon'
                                 ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
+                                : model.id === 'pro-spiderman'
+                                ? 'bg-gradient-to-r from-red-500/25 to-blue-500/25 text-red-200 border border-red-400/50'
                                 : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
                             }`}
                           >

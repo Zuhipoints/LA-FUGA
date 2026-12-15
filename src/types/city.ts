@@ -119,5 +119,13 @@ export interface BikeTelemetry {
   bonusTimer: number;
   spin360Timer: number;
   isAirborne: boolean;
+  practiceBot?: {
+    name: string;
+    checkpointIndex: number;
+    finished: boolean;
+    finishTimeSeconds: number | null;
+    distanceMeters: number;
+    crashed: boolean;
+  } | null;
 }
 

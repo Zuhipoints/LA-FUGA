@@ -93,10 +93,84 @@ export interface NearestRoadResult {
   point: Point2D;
   heading: number;
   road: CityRoad | null;
+  segmentIndex: number;
+  segmentT: number;
 }
 
 export const ROAD_SURFACE_OFFSET = 0.42;
 export const DIRT_SURFACE_OFFSET = 0.48;
+
+const roadElevationCache = new WeakMap<
+  CityRoad,
+  { grid: ElevationGrid; heights: Float32Array }
+>();
+
+function getSmoothedRoadHeights(grid: ElevationGrid, road: CityRoad): Float32Array {
+  const cached = roadElevationCache.get(road);
+  if (cached && cached.grid === grid && cached.heights.length === road.points.length) {
+    return cached.heights;
+  }
+
+  const pts = road.points;
+  const n = pts.length;
+  let curr = new Float32Array(n);
+  let next = new Float32Array(n);
+
+  for (let i = 0; i < n; i++) {
+    curr[i] = sampleGroundHeight(grid, pts[i].x, pts[i].z);
+  }
+
+  const isClosed =
+    n > 3 && Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z) < 1.5;
+
+  // Multi-pass longitudinal Laplacian smoothing eliminates 1m DEM steps along curves while keeping true climbs/descents
+  const passes = road.kind === 'dirt' ? 10 : 6;
+  for (let pass = 0; pass < passes; pass++) {
+    for (let i = 0; i < n; i++) {
+      if (!isClosed && (i === 0 || i === n - 1)) {
+        next[i] = curr[i];
+        continue;
+      }
+      const prevIdx = i === 0 ? n - 2 : i - 1;
+      const nextIdx = i === n - 1 ? 1 : i + 1;
+      next[i] = 0.25 * curr[prevIdx] + 0.5 * curr[i] + 0.25 * curr[nextIdx];
+    }
+    if (isClosed && n > 1) {
+      next[n - 1] = next[0];
+    }
+    const tmp = curr;
+    curr = next;
+    next = tmp;
+  }
+
+  roadElevationCache.set(road, { grid, heights: curr });
+  return curr;
+}
+
+export function sampleSmoothedRoadElevation(
+  grid: ElevationGrid,
+  road: CityRoad,
+  segmentIndex: number,
+  t: number
+): number {
+  const heights = getSmoothedRoadHeights(grid, road);
+  const n = heights.length;
+  if (n === 0) return 0;
+  if (n === 1) return heights[0];
+
+  const i = Math.max(0, Math.min(n - 2, segmentIndex));
+  const clampedT = Math.max(0, Math.min(1, t));
+  const isClosed =
+    n > 3 &&
+    Math.hypot(road.points[0].x - road.points[n - 1].x, road.points[0].z - road.points[n - 1].z) < 1.5;
+
+  const p0 = i > 0 ? heights[i - 1] : isClosed ? heights[n - 2] : heights[0];
+  const p1 = heights[i];
+  const p2 = heights[i + 1];
+  const p3 = i + 2 < n ? heights[i + 2] : isClosed ? heights[1] : heights[n - 1];
+
+  return cubicHermite(p0, p1, p2, p3, clampedT);
+}
 
 export function findNearestRoad(x: number, z: number, roads: CityRoad[]): NearestRoadResult {
   let bestDistSq = Infinity;
@@ -104,6 +178,8 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
   let bestZ = z;
   let bestHeading = 0;
   let bestRoad: CityRoad | null = null;
+  let bestSegIdx = 0;
+  let bestSegT = 0;
 
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r];
@@ -135,6 +211,8 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
         bestZ = pz;
         bestHeading = Math.atan2(-abx, -abz);
         bestRoad = road;
+        bestSegIdx = i;
+        bestSegT = t;
       }
     }
   }
@@ -144,12 +222,14 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
     point: { x: bestX, z: bestZ },
     heading: bestHeading,
     road: bestRoad,
+    segmentIndex: bestSegIdx,
+    segmentT: bestSegT,
   };
 }
 
 /**
- * Terrain elevation with leveled roadbeds and flat shoulder benches so roads never
- * tilt sideways along steep mountain slopes, while surrounding hillsides keep full slope.
+ * Terrain elevation with leveled roadbeds and smoothly graded shoulder benches so roads
+ * never create sharp steps, trenches, or ledges along mountain curves.
  */
 export function sampleBenchTerrainHeight(
   grid: ElevationGrid,
@@ -161,24 +241,29 @@ export function sampleBenchTerrainHeight(
   const nearest = findNearestRoad(x, z, roads);
   if (!nearest.road) return rawH;
 
-  const roadCenterY = sampleGroundHeight(grid, nearest.point.x, nearest.point.z);
+  const roadCenterY = sampleSmoothedRoadElevation(
+    grid,
+    nearest.road,
+    nearest.segmentIndex,
+    nearest.segmentT
+  );
   const halfW = nearest.road.width * 0.5;
-  const roadClearHalf = halfW + 0.85;
-  const shoulderEdge = halfW + 1.55;
-  const shoulderBenchHalf = nearest.road.kind === 'dirt' ? 4.45 : halfW + 1.95;
-  const outerBlendEnd = shoulderBenchHalf + 4.8;
+  const roadClearHalf = halfW + 0.35;
+  const shoulderEdge = halfW + 3.2;
+  const shoulderBenchHalf = nearest.road.kind === 'dirt' ? 5.2 : halfW + 3.8;
+  const outerBlendEnd = shoulderBenchHalf + 6.5;
 
   if (nearest.distance >= outerBlendEnd) {
     return rawH;
   }
 
-  let benchTargetY = roadCenterY + 0.14;
+  let benchTargetY = roadCenterY - 0.08;
   if (nearest.distance <= roadClearHalf) {
-    benchTargetY = roadCenterY - 0.55;
+    benchTargetY = roadCenterY + 0.04;
   } else if (nearest.distance < shoulderEdge) {
     const tEdge = (nearest.distance - roadClearHalf) / (shoulderEdge - roadClearHalf);
     const sEdge = tEdge * tEdge * (3 - 2 * tEdge);
-    benchTargetY = (roadCenterY - 0.55) * (1 - sEdge) + (roadCenterY + 0.14) * sEdge;
+    benchTargetY = (roadCenterY + 0.04) * (1 - sEdge) + (roadCenterY - 0.08) * sEdge;
   }
 
   if (nearest.distance <= shoulderBenchHalf) {
@@ -192,7 +277,7 @@ export function sampleBenchTerrainHeight(
 
 /**
  * Computes exact driveable ground/road surface height so bike tires rest flush on
- * leveled asphalt, dirt trails, and shoulder benches without lateral cross-slope.
+ * leveled asphalt, dirt trails, and smoothly graded shoulders without ledges.
  */
 export function sampleRideSurfaceHeight(
   grid: ElevationGrid,
@@ -203,10 +288,15 @@ export function sampleRideSurfaceHeight(
   const nearest = findNearestRoad(x, z, roads);
   if (!nearest.road) return sampleGroundHeight(grid, x, z);
 
-  const centerH = sampleGroundHeight(grid, nearest.point.x, nearest.point.z);
+  const centerH = sampleSmoothedRoadElevation(
+    grid,
+    nearest.road,
+    nearest.segmentIndex,
+    nearest.segmentT
+  );
   const halfW = nearest.road.width * 0.5;
-  const flatHalf = halfW + 0.25;
-  const skirtBlendEnd = halfW + 1.55;
+  const flatHalf = halfW + 0.35;
+  const skirtBlendEnd = halfW + 2.8;
   const targetOffset = nearest.road.kind === 'dirt' ? DIRT_SURFACE_OFFSET : ROAD_SURFACE_OFFSET;
 
   if (nearest.distance <= flatHalf) {

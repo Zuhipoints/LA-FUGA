@@ -87,11 +87,89 @@ function makeBuilding(
   return { id, polygon, height, color, centerX: cx, centerZ: cz, radius: maxR };
 }
 
+function smoothPolyline(
+  points: Point2D[],
+  closed: boolean,
+  iterations = 2,
+  pinFirstSegments = 0
+): Point2D[] {
+  let pts = points.map((p) => ({ x: p.x, z: p.z }));
+  for (let iter = 0; iter < iterations; iter++) {
+    const next: Point2D[] = [];
+    if (closed) {
+      // Closed loop where last point duplicates first point
+      const n = pts.length - 1;
+      for (let i = 0; i < n; i++) {
+        const p0 = pts[i];
+        const p1 = pts[(i + 1) % n];
+        if (i < pinFirstSegments) {
+          if (i === 0) next.push({ x: p0.x, z: p0.z });
+          next.push({
+            x: p0.x * 0.5 + p1.x * 0.5,
+            z: p0.z * 0.5 + p1.z * 0.5,
+          });
+          if (i === pinFirstSegments - 1) {
+            next.push({ x: p1.x, z: p1.z });
+          }
+          continue;
+        }
+        next.push(
+          { x: p0.x * 0.75 + p1.x * 0.25, z: p0.z * 0.75 + p1.z * 0.25 },
+          { x: p0.x * 0.25 + p1.x * 0.75, z: p0.z * 0.25 + p1.z * 0.75 }
+        );
+      }
+      if (next.length > 0) {
+        next.push({ x: next[0].x, z: next[0].z });
+      }
+    } else {
+      next.push({ x: pts[0].x, z: pts[0].z });
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        if (i > 0) {
+          next.push({ x: p0.x * 0.75 + p1.x * 0.25, z: p0.z * 0.75 + p1.z * 0.25 });
+        }
+        if (i < pts.length - 2) {
+          next.push({ x: p0.x * 0.25 + p1.x * 0.75, z: p0.z * 0.25 + p1.z * 0.75 });
+        }
+      }
+      const last = pts[pts.length - 1];
+      next.push({ x: last.x, z: last.z });
+    }
+    pts = next;
+  }
+  return pts;
+}
+
+function projectOntoPath(target: Point2D, path: Point2D[]): Point2D {
+  let bestDistSq = Infinity;
+  let bestX = target.x;
+  let bestZ = target.z;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i];
+    const b = path[i + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 1e-4) continue;
+    const t = Math.max(0, Math.min(1, ((target.x - a.x) * abx + (target.z - a.z) * abz) / lenSq));
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const dSq = (target.x - px) ** 2 + (target.z - pz) ** 2;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestX = px;
+      bestZ = pz;
+    }
+  }
+  return { x: bestX, z: bestZ };
+}
+
 export function buildFelipeAcostaWorld(): CityWorldData {
   const elevation = decodeDemElevation();
 
   // Exact 3.4+ km 5-Terrace Cycling Circuit (Top-to-Bottom downhill route: Upper Ridge -> 5 Terraces -> North Valley -> Meta Salida)
-  const circuitLoop: Point2D[] = [
+  const rawCircuitLoop: Point2D[] = [
     { x: -316, z: -72 }, // 0: INICIO · Upper Ridge (1211m - Top start straight)
     { x: -235, z: -60 },
     { x: -105, z: -52 },
@@ -137,6 +215,9 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     { x: -316, z: -72 }, // 42: Close loop back to top ridge
   ];
 
+  // Smooth sharp polyline hairpins into natural flowing curves (keeping start straight pinned at index 0->1)
+  const circuitLoop = smoothPolyline(rawCircuitLoop, true, 2, 1);
+
   const roads: CityRoad[] = [
     // Carretera Panamericana (L-1) sweeping horseshoe highway on the West
     {
@@ -144,16 +225,20 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Carretera Panamericana (L-1)',
       kind: 'primary',
       width: 13,
-      points: [
-        { x: -560, z: -470 },
-        { x: -490, z: -360 },
-        { x: -425, z: -250 },
-        { x: -415, z: -155 },
-        { x: -445, z: -65 },
-        { x: -490, z: 25 },
-        { x: -575, z: 110 },
-        { x: -735, z: 195 },
-      ],
+      points: smoothPolyline(
+        [
+          { x: -560, z: -470 },
+          { x: -490, z: -360 },
+          { x: -425, z: -250 },
+          { x: -415, z: -155 },
+          { x: -445, z: -65 },
+          { x: -490, z: 25 },
+          { x: -575, z: 110 },
+          { x: -735, z: 195 },
+        ],
+        false,
+        2
+      ),
     },
     // Enlace La Fuga -> Redoma Oeste (termina fuera del cajón de salida)
     {
@@ -173,17 +258,21 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Av. Urbanismo Felipe Acosta Carlez',
       kind: 'secondary',
       width: 9.5,
-      points: [
-        { x: -372, z: -120 },
-        { x: -356, z: -66 },
-        { x: -265, z: -36 },
-        { x: -155, z: -30 },
-        { x: -15, z: -18 },
-        { x: 105, z: 4 },
-        { x: 175, z: 45 },
-        { x: 245, z: 120 },
-        { x: 335, z: 205 },
-      ],
+      points: smoothPolyline(
+        [
+          { x: -372, z: -120 },
+          { x: -356, z: -66 },
+          { x: -265, z: -36 },
+          { x: -155, z: -30 },
+          { x: -15, z: -18 },
+          { x: 105, z: 4 },
+          { x: 175, z: 45 },
+          { x: 245, z: 120 },
+          { x: 335, z: 205 },
+        ],
+        false,
+        2
+      ),
     },
     // Acceso Terraza D (borde este fuera del circuito de tierra)
     {
@@ -191,13 +280,17 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Vía Terraza D · Felipe Acosta',
       kind: 'residential',
       width: 8,
-      points: [
-        { x: 105, z: 4 },
-        { x: 196, z: -26 },
-        { x: 258, z: -76 },
-        { x: 355, z: -138 },
-        { x: 465, z: -185 },
-      ],
+      points: smoothPolyline(
+        [
+          { x: 105, z: 4 },
+          { x: 196, z: -26 },
+          { x: 258, z: -76 },
+          { x: 355, z: -138 },
+          { x: 465, z: -185 },
+        ],
+        false,
+        2
+      ),
     },
     // South Service Road behind Urbanismo blocks
     {
@@ -205,14 +298,18 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Vía Conjunto Residencial Acosta',
       kind: 'residential',
       width: 7,
-      points: [
-        { x: -372, z: -120 },
-        { x: -352, z: -32 },
-        { x: -235, z: -2 },
-        { x: -115, z: 6 },
-        { x: 10, z: 26 },
-        { x: 105, z: 4 },
-      ],
+      points: smoothPolyline(
+        [
+          { x: -372, z: -120 },
+          { x: -352, z: -32 },
+          { x: -235, z: -2 },
+          { x: -115, z: 6 },
+          { x: 10, z: 26 },
+          { x: 105, z: 4 },
+        ],
+        false,
+        2
+      ),
     },
     // Redoma Comuna Felipe Acosta loop
     {
@@ -220,7 +317,7 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Redoma Comuna Felipe Acosta',
       kind: 'secondary',
       width: 7,
-      points: makeCirclePoly(105, 4, 11, 12).concat([{ x: 116, z: 4 }]),
+      points: makeCirclePoly(105, 4, 11, 16).concat([{ x: 116, z: 4 }]),
     },
     // Redoma Oeste (La Fuga) al oeste de la plaza de salida
     {
@@ -228,7 +325,7 @@ export function buildFelipeAcostaWorld(): CityWorldData {
       name: 'Redoma Mirador / La Fuga',
       kind: 'secondary',
       width: 6,
-      points: makeCirclePoly(-372, -120, 11, 12).concat([{ x: -361, z: -120 }]),
+      points: makeCirclePoly(-372, -120, 11, 16).concat([{ x: -361, z: -120 }]),
     },
     // The 5-Terrace Dirt Mountain Bike Circuit (rendered as bench-cut dirt trails)
     {
@@ -292,19 +389,28 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     makeBuilding('fa-west-1', makeRotatedRect(-425, 22, 58, 14, 12), 11, '#dfd6c7'),
   ];
 
-  // 10 sequential checkpoints descending from Upper Ridge (1215m) through Terraces 5 -> 1 -> Meta Salida
-  const checkpoints: CheckpointNode[] = [
-    { id: 1, x: circuitLoop[4].x, z: circuitLoop[4].z, label: 'Cresta Mirador Alta' },
-    { id: 2, x: circuitLoop[9].x, z: circuitLoop[9].z, label: 'Terraza 5 · Descenso' },
-    { id: 3, x: circuitLoop[13].x, z: circuitLoop[13].z, label: 'Terraza 4 · Tramo Medio' },
-    { id: 4, x: circuitLoop[17].x, z: circuitLoop[17].z, label: 'Horquilla Este Alta' },
-    { id: 5, x: circuitLoop[21].x, z: circuitLoop[21].z, label: 'Terraza 3 · Centro' },
-    { id: 6, x: circuitLoop[25].x, z: circuitLoop[25].z, label: 'Terraza 2 · Bajada Rápida' },
-    { id: 7, x: circuitLoop[29].x, z: circuitLoop[29].z, label: 'Horquilla Este Baja' },
-    { id: 8, x: circuitLoop[34].x, z: circuitLoop[34].z, label: 'Terraza 1 · Valle Norte' },
-    { id: 9, x: circuitLoop[38].x, z: circuitLoop[38].z, label: 'Curva Norte 1140m' },
-    { id: 10, x: -338.6, z: -133.5, label: 'Meta · Salida' },
+  // 10 sequential checkpoints projected cleanly onto the smoothed circuit loop
+  const cpSpecs = [
+    { id: 1, pt: rawCircuitLoop[4], label: 'Cresta Mirador Alta' },
+    { id: 2, pt: rawCircuitLoop[9], label: 'Terraza 5 · Descenso' },
+    { id: 3, pt: rawCircuitLoop[13], label: 'Terraza 4 · Tramo Medio' },
+    { id: 4, pt: rawCircuitLoop[17], label: 'Horquilla Este Alta' },
+    { id: 5, pt: rawCircuitLoop[21], label: 'Terraza 3 · Centro' },
+    { id: 6, pt: rawCircuitLoop[25], label: 'Terraza 2 · Bajada Rápida' },
+    { id: 7, pt: rawCircuitLoop[29], label: 'Horquilla Este Baja' },
+    { id: 8, pt: rawCircuitLoop[34], label: 'Terraza 1 · Valle Norte' },
+    { id: 9, pt: rawCircuitLoop[38], label: 'Curva Norte 1140m' },
+    { id: 10, pt: { x: -338.6, z: -133.5 }, label: 'Meta · Salida' },
   ];
+  const checkpoints: CheckpointNode[] = cpSpecs.map((spec) => {
+    const snapped = projectOntoPath(spec.pt, circuitLoop);
+    return {
+      id: spec.id,
+      x: snapped.x,
+      z: snapped.z,
+      label: spec.label,
+    };
+  });
 
   // Initial spawn at Upper Ridge (top) heading East down through the 5 terraces!
   const start = circuitLoop[0];

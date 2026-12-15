@@ -4,7 +4,8 @@ export type BikeModelId =
   | 'gravel-terrazas'
   | 'downhill-pro'
   | 'pro-neon'
-  | 'pro-dorada';
+  | 'pro-dorada'
+  | 'pro-spiderman';
 export type WheelTypeId = 'knobby-mtb' | 'gravel-mix' | 'aero-carbon' | 'slick-road';
 export type HandlebarTypeId = 'flat-trail' | 'drop-race' | 'riser-bmx' | 'flared-gravel';
 export type ForkTypeId = 'rigid-carbon' | 'xc-120' | 'double-crown';
@@ -18,6 +19,8 @@ export interface RiderPreset {
   jerseyColor: string;
   shortsColor: string;
   skinColor: string;
+  hairColor: string;
+  hasStubble?: boolean;
   helmetColor: string;
   visorColor: string;
   helmetStyle: 'enduro' | 'aero' | 'urban' | 'fullface';
@@ -88,14 +91,16 @@ export const RIDER_PRESETS: RiderPreset[] = [
   {
     id: 'mateo',
     name: 'Mateo Rojas',
-    role: 'Especialista en Terrazas',
+    role: 'Estilo Street · Terrazas',
     priceCoins: 0,
-    jerseyColor: '#0ea5e9',
-    shortsColor: '#0f172a',
-    skinColor: '#d99b78',
-    helmetColor: '#f8fafc',
+    jerseyColor: '#131926',
+    shortsColor: '#1e3a8a',
+    skinColor: '#d99672',
+    hairColor: '#181414',
+    hasStubble: true,
+    helmetColor: '#151922',
     visorColor: '#0f172a',
-    helmetStyle: 'enduro',
+    helmetStyle: 'urban',
   },
   {
     id: 'valeria',
@@ -105,6 +110,8 @@ export const RIDER_PRESETS: RiderPreset[] = [
     jerseyColor: '#f43f5e',
     shortsColor: '#111827',
     skinColor: '#e5b293',
+    hairColor: '#2c1810',
+    hasStubble: false,
     helmetColor: '#fef08a',
     visorColor: '#1e293b',
     helmetStyle: 'aero',
@@ -117,6 +124,8 @@ export const RIDER_PRESETS: RiderPreset[] = [
     jerseyColor: '#10b981',
     shortsColor: '#0f172a',
     skinColor: '#b97c5b',
+    hairColor: '#111111',
+    hasStubble: true,
     helmetColor: '#1e293b',
     visorColor: '#f59e0b',
     helmetStyle: 'fullface',
@@ -129,9 +138,11 @@ export const RIDER_PRESETS: RiderPreset[] = [
     jerseyColor: '#f59e0b',
     shortsColor: '#1e293b',
     skinColor: '#cf9370',
+    hairColor: '#3b2116',
+    hasStubble: false,
     helmetColor: '#e2e8f0',
     visorColor: '#0284c7',
-    helmetStyle: 'urban',
+    helmetStyle: 'enduro',
   },
 ];
 
@@ -190,9 +201,9 @@ export const BIKE_MODELS: BikeModelPreset[] = [
   },
   {
     id: 'pro-neon',
-    name: 'Apex PRO Neón',
+    name: 'Apex PRO Neón LED',
     summary:
-      'Skin PRO edición limitada: cuadro aerodinámico carbono con luces neón cian/magenta y aros iluminados',
+      'Skin PRO edición limitada: cuadro completamente NEÓN con tiras LED cian/magenta, radios iluminados y luz LED inferior',
     priceCoins: 25000,
     defaultWheel: 'aero-carbon',
     defaultHandlebar: 'drop-race',
@@ -219,6 +230,22 @@ export const BIKE_MODELS: BikeModelPreset[] = [
     climbBonus: 1.14,
     comingSoon: true,
     proLabel: 'SKIN PRO DORADA',
+  },
+  {
+    id: 'pro-spiderman',
+    name: 'Arácnido PRO Spider-Man',
+    summary:
+      'Skin PRO edición héroe: cuadro rojo carmesí y azul real con telaraña negra, emblema arácnido y doble faro ojo LED',
+    priceCoins: 30000,
+    defaultWheel: 'aero-carbon',
+    defaultHandlebar: 'drop-race',
+    defaultFork: 'rigid-carbon',
+    tireRadius: 0.365,
+    tubeScale: 1.12,
+    speedBonus: 1.19,
+    climbBonus: 1.13,
+    comingSoon: true,
+    proLabel: 'SKIN PRO SPIDER-MAN',
   },
 ];
 

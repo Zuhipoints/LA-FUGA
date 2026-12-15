@@ -909,3 +909,325 @@ export function stepBikePhysics(
     }
   }
 }
+
+export interface BikeCollisionResult {
+  collided: boolean;
+  impactX: number;
+  impactY: number;
+  impactZ: number;
+  relativeSpeed: number;
+}
+
+/**
+ * Resolves physical bike-to-bike side/front bumps (with optional kinematic mode when rival is remote-synced).
+ */
+export function resolveBikeToBikeCollision(
+  stateA: BikePhysicsState,
+  stateB: {
+    x: number;
+    y: number;
+    z: number;
+    velX: number;
+    velZ: number;
+    jumpHeight?: number;
+    leanAngle?: number;
+    driftIntensity?: number;
+    speed?: number;
+    heading?: number;
+  },
+  bIsDynamic = true
+): BikeCollisionResult {
+  const minDist = 1.38;
+  const dx = stateA.x - stateB.x;
+  const dz = stateA.z - stateB.z;
+  const distSq = dx * dx + dz * dz;
+  const jumpDiff = Math.abs((stateA.jumpHeight ?? 0) - (stateB.jumpHeight ?? 0));
+
+  if (distSq >= minDist * minDist || jumpDiff > 0.78) {
+    return { collided: false, impactX: 0, impactY: 0, impactZ: 0, relativeSpeed: 0 };
+  }
+
+  const dist = Math.sqrt(distSq) || 0.01;
+  const nx = dx / dist;
+  const nz = dz / dist;
+  const overlap = minDist - dist;
+
+  if (bIsDynamic) {
+    stateA.x += nx * overlap * 0.52;
+    stateA.z += nz * overlap * 0.52;
+    stateB.x -= nx * overlap * 0.52;
+    stateB.z -= nz * overlap * 0.52;
+  } else {
+    stateA.x += nx * overlap * 0.95;
+    stateA.z += nz * overlap * 0.95;
+  }
+
+  const relVx = stateA.velX - stateB.velX;
+  const relVz = stateA.velZ - stateB.velZ;
+  const relNormalVel = relVx * nx + relVz * nz;
+  const relativeSpeed = Math.hypot(relVx, relVz);
+
+  if (relNormalVel < 0) {
+    const restitution = 0.55;
+    const impulse = -(1 + restitution) * relNormalVel * (bIsDynamic ? 0.5 : 0.85);
+    stateA.velX += nx * impulse;
+    stateA.velZ += nz * impulse;
+    if (bIsDynamic) {
+      stateB.velX -= nx * impulse;
+      stateB.velZ -= nz * impulse;
+    }
+  } else {
+    // Gentle separation push when riding pressed side-by-side
+    stateA.velX += nx * 1.1;
+    stateA.velZ += nz * 1.1;
+    if (bIsDynamic) {
+      stateB.velX -= nx * 1.1;
+      stateB.velZ -= nz * 1.1;
+    }
+  }
+
+  const fxA = -Math.sin(stateA.heading);
+  const fzA = -Math.cos(stateA.heading);
+  stateA.speed = stateA.velX * fxA + stateA.velZ * fzA;
+  stateA.driftIntensity = Math.max(stateA.driftIntensity, 0.36);
+
+  if (bIsDynamic && stateB.heading !== undefined) {
+    const fxB = -Math.sin(stateB.heading);
+    const fzB = -Math.cos(stateB.heading);
+    stateB.speed = stateB.velX * fxB + stateB.velZ * fzB;
+    if (stateB.driftIntensity !== undefined) {
+      stateB.driftIntensity = Math.max(stateB.driftIntensity, 0.36);
+    }
+  }
+
+  return {
+    collided: true,
+    impactX: (stateA.x + stateB.x) * 0.5,
+    impactY: Math.max(stateA.y, stateB.y) + 0.68,
+    impactZ: (stateA.z + stateB.z) * 0.5,
+    relativeSpeed: Math.max(relativeSpeed, 1.5),
+  };
+}
+
+export interface PracticeBotDecision {
+  input: BikeInputState;
+  elbowSide: -1 | 0 | 1;
+  useBonus: boolean;
+}
+
+/**
+ * 8/10 skill Solo Practice rival AI:
+ * Follows circuit racing line with corner lookahead braking, banana avoidance,
+ * Red Bull NPC pickup line attraction, tactical elbows, and smart bonus usage.
+ */
+export function computePracticeBotDecision(params: {
+  bot: BikePhysicsState;
+  player: BikePhysicsState;
+  city: CityWorldData;
+  isCircuit: boolean;
+  elapsed: number;
+  npcPos: Point2D | null;
+  bananas: Array<{ x: number; z: number }>;
+}): PracticeBotDecision {
+  const { bot, player, city, isCircuit, elapsed, npcPos, bananas } = params;
+
+  if (bot.circuitFinished || bot.crashTimer > 0) {
+    return {
+      input: { forward: false, backward: false, left: false, right: false, brake: bot.circuitFinished, sprint: false },
+      elbowSide: 0,
+      useBonus: false,
+    };
+  }
+
+  const path = city.circuitPath && city.circuitPath.length >= 4 ? city.circuitPath : null;
+  let targetX = bot.x - Math.sin(bot.heading) * 18;
+  let targetZ = bot.z - Math.cos(bot.heading) * 18;
+  let upcomingCornerSeverity = 0;
+
+  if (path) {
+    // Find nearest point on circuitPath so bot always aims cleanly ~16m ahead along racing line
+    let bestSeg = 0;
+    let bestT = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i];
+      const b = path[i + 1];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + abz * abz;
+      if (lenSq < 1e-4) continue;
+      const t = Math.max(0, Math.min(1, ((bot.x - a.x) * abx + (bot.z - a.z) * abz) / lenSq));
+      const px = a.x + abx * t;
+      const pz = a.z + abz * t;
+      const dSq = (bot.x - px) ** 2 + (bot.z - pz) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestSeg = i;
+        bestT = t;
+      }
+    }
+
+    const advanceAlongPath = (meters: number): Point2D => {
+      let idx = bestSeg;
+      let segT = bestT;
+      let remaining = meters;
+      const maxSteps = path.length * 2;
+      for (let step = 0; step < maxSteps && remaining > 0; step++) {
+        const a = path[idx];
+        const b = path[idx + 1];
+        if (!a || !b) break;
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+        const remOnSeg = segLen * (1 - segT);
+        if (remaining <= remOnSeg || segLen < 1e-3) {
+          const finalT = segLen > 1e-3 ? segT + remaining / segLen : 1;
+          return {
+            x: a.x + (b.x - a.x) * Math.min(1, finalT),
+            z: a.z + (b.z - a.z) * Math.min(1, finalT),
+          };
+        }
+        remaining -= remOnSeg;
+        idx += 1;
+        segT = 0;
+        if (idx >= path.length - 1) {
+          if (isCircuit) {
+            return path[path.length - 1];
+          }
+          idx = 0;
+        }
+      }
+      return path[Math.min(path.length - 1, idx + 1)] ?? path[0];
+    };
+
+    const nearAhead = advanceAlongPath(15.5);
+    const farAhead = advanceAlongPath(34.0);
+    targetX = nearAhead.x;
+    targetZ = nearAhead.z;
+
+    // Measure upcoming bend sharpness for human-like corner entry braking
+    const h1 = Math.atan2(-(nearAhead.x - bot.x), -(nearAhead.z - bot.z));
+    const h2 = Math.atan2(-(farAhead.x - nearAhead.x), -(farAhead.z - nearAhead.z));
+    let diff = h2 - h1;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    upcomingCornerSeverity = Math.abs(diff);
+  } else if (city.checkpoints.length > 0) {
+    const cp = city.checkpoints[bot.currentCheckpointIndex % city.checkpoints.length];
+    if (cp) {
+      targetX = cp.x;
+      targetZ = cp.z;
+    }
+  }
+
+  // Slight human-like racing lane preference + overtaking offset when near player
+  let lateralOffset = Math.sin(elapsed * 0.45) * 0.45;
+  const distToPlayer = Math.hypot(player.x - bot.x, player.z - bot.z);
+  const fx = -Math.sin(bot.heading);
+  const fz = -Math.cos(bot.heading);
+  const rx = Math.cos(bot.heading);
+  const rz = -Math.sin(bot.heading);
+
+  if (distToPlayer < 8.5) {
+    const playerLat = (player.x - bot.x) * rx + (player.z - bot.z) * rz;
+    const playerLon = (player.x - bot.x) * fx + (player.z - bot.z) * fz;
+    if (playerLon > -1.0 && playerLon < 7.0) {
+      lateralOffset = playerLat >= 0 ? -1.45 : 1.45;
+    }
+  }
+
+  // Steer toward Red Bull NPC when passing close by so the bot competes for powerups too
+  if (npcPos && bot.npcPickupCooldown <= 0) {
+    const npcDx = npcPos.x - bot.x;
+    const npcDz = npcPos.z - bot.z;
+    const npcDist = Math.hypot(npcDx, npcDz);
+    const npcLon = npcDx * fx + npcDz * fz;
+    if (npcDist < 26 && npcLon > 1.5) {
+      targetX = npcPos.x;
+      targetZ = npcPos.z;
+      lateralOffset = 0;
+    }
+  }
+
+  // Dodge visible banana peels (~82% skill avoidance: dodges if detected ahead)
+  let useBonus = false;
+  for (const b of bananas) {
+    const bdx = b.x - bot.x;
+    const bdz = b.z - bot.z;
+    const bLon = bdx * fx + bdz * fz;
+    const bLat = bdx * rx + bdz * rz;
+    if (bLon > 0.5 && bLon < 9.5 && Math.abs(bLat) < 1.8) {
+      if (bot.activeBonus === 'double_jump' && bot.bonusCharges > 0 && bLon < 3.6) {
+        useBonus = true;
+      } else {
+        lateralOffset = bLat >= 0 ? -1.9 : 1.9;
+      }
+      break;
+    }
+  }
+
+  // Apply lateral offset perpendicular to target vector
+  const toTx = targetX - bot.x;
+  const toTz = targetZ - bot.z;
+  const toLen = Math.hypot(toTx, toTz) || 1;
+  const perpX = -toTz / toLen;
+  const perpZ = toTx / toLen;
+  const aimedX = targetX + perpX * lateralOffset;
+  const aimedZ = targetZ + perpZ * lateralOffset;
+
+  const desiredHeading = Math.atan2(-(aimedX - bot.x), -(aimedZ - bot.z));
+  let yawError = desiredHeading - bot.heading;
+  while (yawError > Math.PI) yawError -= Math.PI * 2;
+  while (yawError < -Math.PI) yawError += Math.PI * 2;
+
+  const totalSpeed = Math.hypot(bot.velX, bot.velZ);
+  const needsCornerBrake =
+    (upcomingCornerSeverity > 0.72 && totalSpeed > 13.8) ||
+    (Math.abs(yawError) > 0.62 && totalSpeed > 11.2);
+
+  // 8/10 competitive sprint discipline: sprints on straights & exits, rests stamina in corners
+  const cpDelta = player.currentCheckpointIndex - bot.currentCheckpointIndex;
+  const shouldSprint =
+    !needsCornerBrake &&
+    Math.abs(yawError) < 0.34 &&
+    bot.stamina > (cpDelta > 0 ? 14 : 34);
+
+  // Tactical elbow strike if player is right alongside
+  let elbowSide: -1 | 0 | 1 = 0;
+  if (bot.elbowCooldown <= 0 && distToPlayer < 2.35 && !player.circuitFinished && player.crashTimer <= 0) {
+    const playerLat = (player.x - bot.x) * rx + (player.z - bot.z) * rz;
+    const playerLon = (player.x - bot.x) * fx + (player.z - bot.z) * fz;
+    if (Math.abs(playerLon) < 1.55 && Math.abs(playerLat) > 0.45) {
+      // Attack occasionally like a sharp 8/10 human rider (~once every ~2.5s window when side-by-side)
+      if (Math.sin(elapsed * 5.7) > 0.65) {
+        elbowSide = playerLat > 0 ? 1 : -1;
+      }
+    }
+  }
+
+  // Use Red Bull offensive bonuses smartly
+  if (!useBonus && bot.activeBonus && bot.bonusCharges > 0) {
+    const pDx = player.x - bot.x;
+    const pDz = player.z - bot.z;
+    const pLon = pDx * fx + pDz * fz;
+    const pLat = pDx * rx + pDz * rz;
+    if (bot.activeBonus === 'can_throw' && pLon > 2.5 && pLon < 28 && Math.abs(pLat) < 3.0) {
+      useBonus = true;
+    } else if (bot.activeBonus === 'banana_peel' && pLon < -2.0 && pLon > -18 && Math.abs(pLat) < 3.2) {
+      useBonus = true;
+    } else if (bot.activeBonus === 'double_jump' && distToPlayer < 2.5 && bot.jumpHeight <= 0.05 && bot.bonusCharges > 0) {
+      useBonus = true;
+    }
+  }
+
+  return {
+    input: {
+      forward: !needsCornerBrake,
+      backward: false,
+      left: yawError > 0.055,
+      right: yawError < -0.055,
+      brake: needsCornerBrake,
+      sprint: shouldSprint,
+    },
+    elbowSide,
+    useBonus,
+  };
+}

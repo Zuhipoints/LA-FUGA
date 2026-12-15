@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CityWorldData, Point2D } from '../types/city';
+import type { CityRoad, CityWorldData, Point2D } from '../types/city';
 import {
   DIRT_SURFACE_OFFSET,
   ROAD_SURFACE_OFFSET,
   sampleBenchTerrainHeight,
   sampleGroundHeight,
   sampleRideSurfaceHeight,
+  sampleSmoothedRoadElevation,
 } from '../world/terrainMath';
 import type { ProceduralTextureSet } from './proceduralTextures';
 import { buildRouteBarriers, CORRIDOR_HALF_WIDTH } from './routeBarriers';
@@ -55,7 +56,7 @@ function minDistToPointsPolyline(x: number, z: number, pts: Point2D[]): number {
 
 function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): THREE.Mesh {
   const totalSize = 1120;
-  const segs = 320;
+  const segs = 380;
   const geo = new THREE.PlaneGeometry(totalSize, totalSize, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
@@ -228,34 +229,43 @@ function buildWaterOverlays(city: CityWorldData): THREE.Mesh[] {
 }
 
 function buildRoadRibbonGeometry(
-  points: Point2D[],
-  width: number,
+  road: CityRoad,
   elevation: CityWorldData['elevation'],
   yOffset: number
 ): THREE.BufferGeometry | null {
-  // Subdivide road segments every ~4.5m so ribbon hugs hills seamlessly with zero terrain clipping
-  const dense: Point2D[] = [];
+  const points = road.points;
+  const width = road.width;
+  // Subdivide road segments every ~2.6m so curves and smoothed elevation transitions remain seamless
+  const dense: Array<{ x: number; z: number; segIdx: number; segT: number }> = [];
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
-    if (dist < 0.5) continue;
-    const steps = Math.max(1, Math.ceil(dist / 4.5));
+    if (dist < 0.25) continue;
+    const steps = Math.max(1, Math.ceil(dist / 2.6));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       dense.push({
         x: a.x + (b.x - a.x) * t,
         z: a.z + (b.z - a.z) * t,
+        segIdx: i,
+        segT: t,
       });
     }
   }
-  if (points.length > 0) {
-    dense.push(points[points.length - 1]);
+  if (points.length > 1) {
+    const last = points[points.length - 1];
+    dense.push({
+      x: last.x,
+      z: last.z,
+      segIdx: points.length - 2,
+      segT: 1,
+    });
   }
   if (dense.length < 2) return null;
 
   const halfW = width / 2;
-  const skirtOut = halfW + 0.34;
+  const skirtOut = halfW + 0.58;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -284,12 +294,12 @@ function buildRoadRibbonGeometry(
     const rsx = curr.x - nx * skirtOut;
     const rsz = curr.z - nz * skirtOut;
 
-    // Flat cross-section deck + clean compact bevel curb dropping directly into leveled earth shoulder
-    const cy = sampleGroundHeight(elevation, curr.x, curr.z) + yOffset;
+    // Smoothed road deck + gentle bevel shoulder tucking cleanly into leveled terrain
+    const cy = sampleSmoothedRoadElevation(elevation, road, curr.segIdx, curr.segT) + yOffset;
     const ly = cy;
     const ry = cy;
-    const lsy = cy - 0.68;
-    const rsy = cy - 0.68;
+    const lsy = cy - 0.52;
+    const rsy = cy - 0.52;
 
     // 4 vertices per cross section: LeftDrop -> LeftEdge -> RightEdge -> RightDrop
     positions.push(
@@ -344,7 +354,7 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
       : road.kind === 'primary'
       ? ROAD_SURFACE_OFFSET + 0.01
       : ROAD_SURFACE_OFFSET;
-    const geo = buildRoadRibbonGeometry(road.points, road.width, city.elevation, yOffset);
+    const geo = buildRoadRibbonGeometry(road, city.elevation, yOffset);
     if (!geo) continue;
     if (isDirt) dirtGeos.push(geo);
     else if (isCycle) cycleGeos.push(geo);

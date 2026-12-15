@@ -85,6 +85,369 @@ function makeTaperedSegment(
   return mesh;
 }
 
+function createLaFugaJerseyTexture(jerseyColor: string, accentColor: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 160);
+
+    // Subtle dark racing banner strip so LA FUGA pops sharply on any jersey color
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(14, 34, 228, 92, 16);
+    ctx.fill();
+
+    // Accent border matching cyclist kit
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Top racing accent bar
+    ctx.fillStyle = jerseyColor;
+    ctx.fillRect(28, 44, 200, 8);
+
+    // Bold LA FUGA emblem
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px "Inter", "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(245, 158, 11, 0.65)';
+    ctx.shadowBlur = 8;
+    ctx.fillText('LA FUGA', 128, 86);
+    ctx.shadowBlur = 0;
+
+    // Bottom racing stripe
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(46, 112, 164, 5);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createFaceSkinTexture(
+  skinHex: string,
+  hairHex: string,
+  hasStubble: boolean
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const base = new THREE.Color(skinHex);
+    const warmCheek = base.clone().lerp(new THREE.Color('#c85a48'), 0.28);
+    const shadowTone = base.clone().lerp(new THREE.Color('#5a2d1e'), 0.32);
+    const highlightTone = base.clone().lerp(new THREE.Color('#ffe6d5'), 0.22);
+
+    ctx.fillStyle = `#${base.getHexString()}`;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle sunlit forehead / nose highlight
+    const foreGrad = ctx.createRadialGradient(256, 210, 12, 256, 210, 130);
+    foreGrad.addColorStop(0, `rgba(${Math.round(highlightTone.r * 255)},${Math.round(highlightTone.g * 255)},${Math.round(highlightTone.b * 255)},0.55)`);
+    foreGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = foreGrad;
+    ctx.fillRect(100, 110, 312, 200);
+
+    // Warm cheekbones & sun-kissed nose bridge
+    for (const cx of [214, 298]) {
+      const cheekGrad = ctx.createRadialGradient(cx, 286, 4, cx, 286, 36);
+      cheekGrad.addColorStop(0, `rgba(${Math.round(warmCheek.r * 255)},${Math.round(warmCheek.g * 255)},${Math.round(warmCheek.b * 255)},0.45)`);
+      cheekGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = cheekGrad;
+      ctx.fillRect(cx - 42, 240, 84, 92);
+    }
+
+    // Jawline & lower chin subtle ambient occlusion
+    const jawGrad = ctx.createLinearGradient(0, 330, 0, 490);
+    jawGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    jawGrad.addColorStop(0.55, `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.28)`);
+    jawGrad.addColorStop(1, `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.5)`);
+    ctx.fillStyle = jawGrad;
+    ctx.fillRect(0, 330, 512, 182);
+
+    // Hair cap across scalp top & back/sides (u=0.5 is front face, u<0.31 or u>0.69 is sides/back)
+    ctx.fillStyle = hairHex;
+    ctx.fillRect(0, 0, 512, 174);
+    // Back of head hair panel
+    ctx.fillRect(0, 150, 152, 225);
+    ctx.fillRect(360, 150, 152, 225);
+    // Tapered sideburns
+    ctx.beginPath();
+    ctx.moveTo(152, 165);
+    ctx.lineTo(176, 170);
+    ctx.lineTo(168, 296);
+    ctx.lineTo(148, 296);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(360, 165);
+    ctx.lineTo(336, 170);
+    ctx.lineTo(344, 296);
+    ctx.lineTo(364, 296);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft forehead hairline curve
+    ctx.fillStyle = `#${base.getHexString()}`;
+    ctx.beginPath();
+    ctx.ellipse(256, 202, 86, 46, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Athletic 5-o'clock stubble along lower jaw & chin
+    if (hasStubble) {
+      ctx.fillStyle = 'rgba(20, 16, 16, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(256, 368, 72, 48, 0, 0, Math.PI);
+      ctx.fill();
+    }
+
+    // Expressive eyebrows
+    ctx.strokeStyle = hairHex;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 6.5;
+    // Left eye brow
+    ctx.beginPath();
+    ctx.moveTo(212, 240);
+    ctx.quadraticCurveTo(227, 232, 242, 239);
+    ctx.stroke();
+    // Right eye brow
+    ctx.beginPath();
+    ctx.moveTo(270, 239);
+    ctx.quadraticCurveTo(285, 232, 300, 240);
+    ctx.stroke();
+
+    // Eyes (sclera, iris, pupil, specular catchlight, upper lash line)
+    for (const ex of [227, 285]) {
+      // Eye socket soft shadow
+      ctx.fillStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.32)`;
+      ctx.beginPath();
+      ctx.ellipse(ex, 255, 16, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sclera
+      ctx.fillStyle = '#f8f5f2';
+      ctx.beginPath();
+      ctx.ellipse(ex, 256, 12.5, 6.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Iris
+      ctx.fillStyle = '#2d1c14';
+      ctx.beginPath();
+      ctx.arc(ex, 256, 5.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pupil
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.arc(ex, 256, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Catchlight glint
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 1.8, 254.2, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Upper eyelid lash crease
+      ctx.strokeStyle = '#1a110d';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(ex, 255.5, 13, 6.8, 0, Math.PI + 0.25, Math.PI * 2 - 0.25);
+      ctx.stroke();
+    }
+
+    // Subtle nose base shadow & philtrum
+    ctx.fillStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.34)`;
+    ctx.beginPath();
+    ctx.ellipse(256, 297, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Realistic lips
+    const upperLip = base.clone().lerp(new THREE.Color('#9e4742'), 0.48);
+    const lowerLip = base.clone().lerp(new THREE.Color('#c26860'), 0.42);
+    ctx.fillStyle = `#${upperLip.getHexString()}`;
+    ctx.beginPath();
+    ctx.moveTo(239, 323);
+    ctx.quadraticCurveTo(249, 316, 256, 319);
+    ctx.quadraticCurveTo(263, 316, 273, 323);
+    ctx.quadraticCurveTo(256, 326, 239, 323);
+    ctx.fill();
+
+    ctx.fillStyle = `#${lowerLip.getHexString()}`;
+    ctx.beginPath();
+    ctx.ellipse(256, 326.5, 14, 4.5, 0, 0, Math.PI);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(55, 22, 18, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(240, 323);
+    ctx.lineTo(272, 323);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createLimbSkinTexture(skinHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const base = new THREE.Color(skinHex);
+    const tanned = base.clone().lerp(new THREE.Color('#c25d3f'), 0.22);
+    const deep = base.clone().lerp(new THREE.Color('#7c3f2a'), 0.18);
+    const grad = ctx.createLinearGradient(0, 0, 128, 128);
+    grad.addColorStop(0, `#${tanned.getHexString()}`);
+    grad.addColorStop(0.5, `#${base.getHexString()}`);
+    grad.addColorStop(1, `#${deep.getHexString()}`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createClothWeaveTexture(clothHex: string, isDenim = false): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const base = new THREE.Color(clothHex);
+    const light = base.clone().lerp(new THREE.Color('#ffffff'), isDenim ? 0.14 : 0.08);
+    const dark = base.clone().lerp(new THREE.Color('#000000'), isDenim ? 0.22 : 0.16);
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, `#${light.getHexString()}`);
+    grad.addColorStop(0.55, `#${base.getHexString()}`);
+    grad.addColorStop(1, `#${dark.getHexString()}`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Subtle fabric weave lines for realistic cloth texture
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    for (let y = 0; y < 128; y += 4) {
+      ctx.fillRect(0, y, 128, 1);
+    }
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.045)';
+    for (let x = 0; x < 128; x += 4) {
+      ctx.fillRect(x, 0, 1, 128);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createCapLogoTexture(accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 96);
+    // Clean minimalist BMX handlebar/wing crest in white
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(22, 26);
+    ctx.lineTo(38, 48);
+    ctx.lineTo(90, 48);
+    ctx.lineTo(106, 26);
+    ctx.stroke();
+
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(52, 48);
+    ctx.lineTo(64, 68);
+    ctx.lineTo(76, 48);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 18px "Inter", "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('LA FUGA', 64, 86);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createSpiderWebTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 256, 256);
+    grad.addColorStop(0, '#dc2626');
+    grad.addColorStop(0.6, '#b91c1c');
+    grad.addColorStop(1, '#1d4ed8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    const cx = 128;
+    const cy = 128;
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 4;
+
+    // Radial web spokes
+    const spokes = 12;
+    for (let i = 0; i < spokes; i++) {
+      const a = (i / spokes) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * 180, cy + Math.sin(a) * 180);
+      ctx.stroke();
+    }
+
+    // Concentric scalloped web rings
+    for (const r of [28, 56, 86, 118, 150]) {
+      ctx.beginPath();
+      for (let i = 0; i <= spokes; i++) {
+        const a0 = (i / spokes) * Math.PI * 2;
+        const aMid = ((i + 0.5) / spokes) * Math.PI * 2;
+        const x0 = cx + Math.cos(a0) * r;
+        const y0 = cy + Math.sin(a0) * r;
+        if (i === 0) {
+          ctx.moveTo(x0, y0);
+        } else {
+          const aPrev = ((i - 0.5) / spokes) * Math.PI * 2;
+          const cpx = cx + Math.cos(aPrev) * (r * 0.84);
+          const cpy = cy + Math.sin(aPrev) * (r * 0.84);
+          ctx.quadraticCurveTo(cpx, cpy, x0, y0);
+        }
+        void aMid;
+      }
+      ctx.stroke();
+    }
+
+    // Minimalist geometric spider silhouette at hub
+    ctx.fillStyle = '#05070c';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 5, 11, 15, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy - 12, 7, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function buildWheel(
   radius: number,
   tireThickness: number,
@@ -94,7 +457,9 @@ function buildWheel(
   rimMat: THREE.Material,
   carbonRimMat: THREE.Material,
   spokeMat: THREE.Material,
-  accentRingMat?: THREE.Material
+  accentRingMat?: THREE.Material,
+  secondaryRingMat?: THREE.Material,
+  altSpokeMat?: THREE.Material
 ): THREE.Group {
   const wheel = new THREE.Group();
 
@@ -117,11 +482,20 @@ function buildWheel(
 
   if (accentRingMat) {
     const accentRing = new THREE.Mesh(
-      new THREE.TorusGeometry(Math.max(0.14, rimRadius - 0.022), 0.011, 6, 24),
+      new THREE.TorusGeometry(Math.max(0.14, rimRadius - 0.016), 0.012, 6, 28),
       accentRingMat
     );
     accentRing.rotation.y = Math.PI / 2;
     wheel.add(accentRing);
+  }
+
+  if (secondaryRingMat) {
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(Math.max(0.11, rimRadius - 0.056), 0.009, 6, 28),
+      secondaryRingMat
+    );
+    innerRing.rotation.y = Math.PI / 2;
+    wheel.add(innerRing);
   }
 
   if (tireThickness >= 0.048) {
@@ -143,9 +517,10 @@ function buildWheel(
   hub.rotation.z = Math.PI / 2;
   wheel.add(hub);
 
-  const spokeGeo = new THREE.CylinderGeometry(0.004, 0.004, (rimRadius - 0.01) * 2, 4);
+  const spokeGeo = new THREE.CylinderGeometry(0.0045, 0.0045, (rimRadius - 0.01) * 2, 4);
   for (let i = 0; i < spokeCount; i++) {
-    const spoke = new THREE.Mesh(spokeGeo, spokeMat);
+    const mat = altSpokeMat && i % 2 === 1 ? altSpokeMat : spokeMat;
+    const spoke = new THREE.Mesh(spokeGeo, mat);
     spoke.rotation.x = (i / spokeCount) * Math.PI;
     wheel.add(spoke);
   }
@@ -186,17 +561,20 @@ export function createBicycleRig(
   tiltGroup.rotation.order = 'YXZ';
   root.add(tiltGroup);
 
+  const createdTextures: THREE.Texture[] = [];
+
   const isProNeon = bikeModel.id === 'pro-neon';
   const isProGold = bikeModel.id === 'pro-dorada';
+  const isProSpiderman = bikeModel.id === 'pro-spiderman';
 
   // Use MeshStandardMaterial (no expensive clearcoat shader passes) for high FPS
   const frameMat = isProNeon
     ? new THREE.MeshStandardMaterial({
-        color: 0x0b1020,
-        metalness: 0.78,
-        roughness: 0.22,
-        emissive: 0x083344,
-        emissiveIntensity: 0.35,
+        color: 0x061326,
+        metalness: 0.72,
+        roughness: 0.18,
+        emissive: 0x00d9ff,
+        emissiveIntensity: 0.95,
       })
     : isProGold
     ? new THREE.MeshStandardMaterial({
@@ -206,30 +584,40 @@ export function createBicycleRig(
         emissive: 0x713f12,
         emissiveIntensity: 0.22,
       })
+    : isProSpiderman
+    ? new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        metalness: 0.78,
+        roughness: 0.2,
+        emissive: 0x450a0a,
+        emissiveIntensity: 0.18,
+      })
     : new THREE.MeshStandardMaterial({
         color: new THREE.Color(paint.hex),
         metalness: Math.min(0.85, paint.metalness + 0.15),
         roughness: Math.max(0.18, paint.roughness * 0.85),
       });
 
-  const proNeonCyanMat = isProNeon
-    ? new THREE.MeshStandardMaterial({
-        color: 0x22d3ee,
-        emissive: 0x00f5d4,
-        emissiveIntensity: 1.5,
-        metalness: 0.3,
-        roughness: 0.2,
+  // Self-lit LED materials for Apex PRO Neon (toneMapped: false makes LED strips pop brightly!)
+  const proNeonCyanLedMat = isProNeon
+    ? new THREE.MeshBasicMaterial({
+        color: 0x00f5ff,
+        toneMapped: false,
       })
     : null;
-  const proNeonMagentaMat = isProNeon
-    ? new THREE.MeshStandardMaterial({
-        color: 0xf472b6,
-        emissive: 0xf72585,
-        emissiveIntensity: 1.3,
-        metalness: 0.3,
-        roughness: 0.22,
+  const proNeonMagentaLedMat = isProNeon
+    ? new THREE.MeshBasicMaterial({
+        color: 0xff2a9d,
+        toneMapped: false,
       })
     : null;
+  const proNeonLimeLedMat = isProNeon
+    ? new THREE.MeshBasicMaterial({
+        color: 0x38ff8c,
+        toneMapped: false,
+      })
+    : null;
+
   const proGoldHighlightMat = isProGold
     ? new THREE.MeshStandardMaterial({
         color: 0xfef08a,
@@ -240,20 +628,50 @@ export function createBicycleRig(
       })
     : null;
 
+  const spideyBlueMat = isProSpiderman
+    ? new THREE.MeshStandardMaterial({
+        color: 0x1d4ed8,
+        metalness: 0.82,
+        roughness: 0.2,
+        emissive: 0x0f172a,
+        emissiveIntensity: 0.15,
+      })
+    : null;
+  const spideyWebMat = isProSpiderman
+    ? (() => {
+        const tex = createSpiderWebTexture();
+        createdTextures.push(tex);
+        return new THREE.MeshStandardMaterial({
+          map: tex,
+          metalness: 0.48,
+          roughness: 0.28,
+          side: THREE.DoubleSide,
+        });
+      })()
+    : null;
+  const spideyEyeLedMat = isProSpiderman
+    ? new THREE.MeshBasicMaterial({
+        color: 0xf8fafc,
+        toneMapped: false,
+      })
+    : null;
+
   const carbonMat = new THREE.MeshStandardMaterial({
-    color: isProGold ? 0x0f172a : 0x1e293b,
+    color: isProGold ? 0x0f172a : isProNeon ? 0x050814 : 0x1e293b,
     metalness: 0.35,
     roughness: 0.52,
   });
   const stanchionMat = new THREE.MeshStandardMaterial({
-    color: isProNeon ? 0x22d3ee : isProGold ? 0xfde047 : 0xfbbf24,
-    emissive: isProNeon ? 0x06b6d4 : 0x000000,
-    emissiveIntensity: isProNeon ? 0.65 : 0,
+    color: isProNeon ? 0x22d3ee : isProGold ? 0xfde047 : isProSpiderman ? 0x2563eb : 0xfbbf24,
+    emissive: isProNeon ? 0x00e5ff : 0x000000,
+    emissiveIntensity: isProNeon ? 1.35 : 0,
     metalness: 0.88,
     roughness: 0.18,
   });
   const alloyMat = new THREE.MeshStandardMaterial({
-    color: isProGold ? 0xfacc15 : isProNeon ? 0x38bdf8 : 0xe2e8f0,
+    color: isProGold ? 0xfacc15 : isProNeon ? 0x38bdf8 : isProSpiderman ? 0xdc2626 : 0xe2e8f0,
+    emissive: isProNeon ? 0x0284c7 : 0x000000,
+    emissiveIntensity: isProNeon ? 0.55 : 0,
     metalness: 0.88,
     roughness: 0.18,
   });
@@ -262,30 +680,54 @@ export function createBicycleRig(
     metalness: 0.05,
     roughness: 0.86,
   });
+  const jerseyClothTex = createClothWeaveTexture(rider.jerseyColor, false);
+  const shortsClothTex = createClothWeaveTexture(rider.shortsColor, true);
+  const limbSkinTex = createLimbSkinTexture(rider.skinColor);
+  const faceSkinTex = createFaceSkinTexture(
+    rider.skinColor,
+    rider.hairColor || '#181414',
+    Boolean(rider.hasStubble)
+  );
+  createdTextures.push(jerseyClothTex, shortsClothTex, limbSkinTex, faceSkinTex);
+
   const jerseyMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(rider.jerseyColor),
-    metalness: 0.06,
-    roughness: 0.72,
+    map: jerseyClothTex,
+    color: 0xffffff,
+    metalness: 0.03,
+    roughness: 0.84,
   });
   const jerseyAccentMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(rider.helmetColor),
-    metalness: 0.12,
-    roughness: 0.55,
+    color: new THREE.Color(rider.helmetColor === '#151922' ? '#f59e0b' : rider.helmetColor),
+    metalness: 0.1,
+    roughness: 0.6,
   });
   const shortsMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(rider.shortsColor),
-    metalness: 0.05,
-    roughness: 0.82,
+    map: shortsClothTex,
+    color: 0xffffff,
+    metalness: 0.02,
+    roughness: 0.88,
   });
   const skinMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(rider.skinColor),
+    map: limbSkinTex,
+    color: 0xffffff,
     metalness: 0.02,
-    roughness: 0.68,
+    roughness: 0.56,
+  });
+  const faceSkinMat = new THREE.MeshStandardMaterial({
+    map: faceSkinTex,
+    color: 0xffffff,
+    metalness: 0.02,
+    roughness: 0.54,
+  });
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(rider.hairColor || '#181414'),
+    metalness: 0.04,
+    roughness: 0.88,
   });
   const helmetMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(rider.helmetColor),
-    metalness: 0.24,
-    roughness: 0.22,
+    metalness: rider.helmetStyle === 'urban' ? 0.06 : 0.24,
+    roughness: rider.helmetStyle === 'urban' ? 0.78 : 0.24,
   });
   const visorMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(rider.visorColor),
@@ -293,9 +735,14 @@ export function createBicycleRig(
     metalness: 0.78,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    metalness: 0.18,
-    roughness: 0.48,
+    color: 0x111827,
+    metalness: 0.08,
+    roughness: 0.72,
+  });
+  const shoeSoleMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    metalness: 0.02,
+    roughness: 0.64,
   });
 
   // Raise axle by tireThickness so tire bottom touches y = 0 flush without sinking
@@ -306,7 +753,8 @@ export function createBicycleRig(
   const isSloping =
     bikeModel.id === 'mtb-enduro' ||
     bikeModel.id === 'downhill-pro' ||
-    isProNeon;
+    isProNeon ||
+    isProSpiderman;
 
   const rearAxle = new THREE.Vector3(0, axleY, 0.56);
   const frontAxle = new THREE.Vector3(0, axleY, -0.58);
@@ -315,20 +763,25 @@ export function createBicycleRig(
   const headTop = new THREE.Vector3(0, (isSloping ? 0.84 : 0.81) + yLift, -0.44);
   const headBottom = new THREE.Vector3(0, 0.68 + yLift, -0.48);
 
-  const wheelAccentMat = proNeonCyanMat ?? proGoldHighlightMat ?? undefined;
-  const rimDeepMat = proGoldHighlightMat ?? carbonMat;
+  const wheelAccentMat = proNeonCyanLedMat ?? proGoldHighlightMat ?? frameMat;
+  const wheelSecondaryMat = proNeonMagentaLedMat ?? spideyBlueMat ?? undefined;
+  const rimDeepMat = proGoldHighlightMat ?? spideyBlueMat ?? carbonMat;
+  const wheelSpokeMat = proNeonCyanLedMat ?? alloyMat;
+  const wheelAltSpokeMat = proNeonMagentaLedMat ?? (isProSpiderman ? frameMat : undefined);
 
   // Rear Wheel
   const rearWheel = buildWheel(
     wheelRadius,
     wheelOpt.tireThickness,
-    wheelOpt.deepRim || isProNeon || isProGold,
-    wheelOpt.spokeCount,
+    wheelOpt.deepRim || isProNeon || isProGold || isProSpiderman,
+    isProNeon ? Math.max(10, wheelOpt.spokeCount) : wheelOpt.spokeCount,
     tireMat,
     alloyMat,
     rimDeepMat,
-    alloyMat,
-    wheelAccentMat
+    wheelSpokeMat,
+    wheelAccentMat,
+    wheelSecondaryMat,
+    wheelAltSpokeMat
   );
   rearWheel.position.copy(rearAxle);
   tiltGroup.add(rearWheel);
@@ -337,33 +790,67 @@ export function createBicycleRig(
   tiltGroup.add(makeTubeBetween(bbPos, seatCluster, 0.023 * ts, frameMat));
   tiltGroup.add(makeTubeBetween(seatCluster, headTop, 0.023 * ts, frameMat));
   tiltGroup.add(makeTubeBetween(bbPos, headBottom, 0.028 * ts, frameMat));
-  tiltGroup.add(makeTubeBetween(headBottom, headTop, 0.026 * ts, frameMat));
+  tiltGroup.add(makeTubeBetween(headBottom, headTop, 0.026 * ts, spideyBlueMat ?? frameMat));
 
-  if (proNeonCyanMat && proNeonMagentaMat) {
-    // Emissive cyber LED strips along top tube, down tube & rear seatstays
+  if (proNeonCyanLedMat && proNeonMagentaLedMat && proNeonLimeLedMat) {
+    // Full LED Neon wrap: top tube rails, down tube LED core, seat tube LED, head tube LED rings, shock & underglow PointLight
+    for (const side of [-1, 1]) {
+      tiltGroup.add(
+        makeTubeBetween(
+          new THREE.Vector3(side * 0.02, seatCluster.y + 0.01, seatCluster.z - 0.02),
+          new THREE.Vector3(side * 0.02, headTop.y + 0.01, headTop.z + 0.02),
+          0.0085,
+          proNeonCyanLedMat,
+          false
+        ),
+        makeTubeBetween(
+          new THREE.Vector3(side * 0.022, bbPos.y + 0.018, bbPos.z - 0.02),
+          new THREE.Vector3(side * 0.022, headBottom.y - 0.01, headBottom.z + 0.015),
+          0.0095,
+          proNeonMagentaLedMat,
+          false
+        )
+      );
+    }
     tiltGroup.add(
       makeTubeBetween(
-        new THREE.Vector3(0, seatCluster.y + 0.012, seatCluster.z - 0.03),
-        new THREE.Vector3(0, headTop.y + 0.012, headTop.z + 0.03),
-        0.0085,
-        proNeonCyanMat,
+        new THREE.Vector3(0, seatCluster.y + 0.02, seatCluster.z - 0.02),
+        new THREE.Vector3(0, headTop.y + 0.02, headTop.z + 0.02),
+        0.01,
+        proNeonCyanLedMat,
         false
       ),
       makeTubeBetween(
-        new THREE.Vector3(0, bbPos.y + 0.018, bbPos.z - 0.03),
-        new THREE.Vector3(0, headBottom.y - 0.01, headBottom.z + 0.02),
-        0.0095,
-        proNeonMagentaMat,
+        new THREE.Vector3(0, bbPos.y + 0.02, bbPos.z + 0.015),
+        new THREE.Vector3(0, seatCluster.y - 0.02, seatCluster.z + 0.015),
+        0.009,
+        proNeonLimeLedMat,
         false
       ),
       makeTubeBetween(
         new THREE.Vector3(0, 0.64 + yLift, -0.06),
         new THREE.Vector3(0, 0.43 + yLift, 0.14),
-        0.02,
-        proNeonCyanMat,
+        0.021,
+        proNeonCyanLedMat,
         false
       )
     );
+
+    // Glowing LED rings around head tube
+    for (const htPos of [headTop, headBottom]) {
+      const ledCollar = new THREE.Mesh(
+        new THREE.TorusGeometry(0.036 * ts, 0.008, 6, 18),
+        proNeonMagentaLedMat
+      );
+      ledCollar.rotation.x = Math.PI / 2 - 0.25;
+      ledCollar.position.copy(htPos);
+      tiltGroup.add(ledCollar);
+    }
+
+    // Real LED underglow PointLight illuminating ground & rider
+    const neonUnderglow = new THREE.PointLight(0x00f5ff, 2.2, 6.5, 1.5);
+    neonUnderglow.position.set(0, 0.42 + yLift, 0.06);
+    tiltGroup.add(neonUnderglow);
   } else if (proGoldHighlightMat) {
     // Sovereign 24K Gold double-aero brace + sculpted gold shock link
     tiltGroup.add(
@@ -381,6 +868,36 @@ export function createBicycleRig(
         false
       )
     );
+  } else if (spideyBlueMat && spideyWebMat) {
+    // Spider-Man Aero Web Gusset Plate inside main frame triangle + blue-black spider accents
+    const webShape = new THREE.Shape();
+    webShape.moveTo(bbPos.z + 0.01, bbPos.y + 0.04);
+    webShape.lineTo(seatCluster.z - 0.03, seatCluster.y - 0.03);
+    webShape.lineTo(headTop.z + 0.06, headTop.y - 0.04);
+    webShape.lineTo(headBottom.z + 0.05, headBottom.y - 0.01);
+    webShape.closePath();
+    const webGeo = new THREE.ShapeGeometry(webShape);
+    // Remap planar UVs into [0,1] for the procedural spiderweb texture
+    const uvAttr = webGeo.attributes.uv;
+    const posAttr = webGeo.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const y = posAttr.getY(i);
+      uvAttr.setXY(i, (x + 0.52) / 0.85, (y - 0.3) / 0.65);
+    }
+    const webPlate = new THREE.Mesh(webGeo, spideyWebMat);
+    // Shape uses (Z, Y) -> rotate Y by -PI/2 so shape X maps to +Z and stays centered in X=0
+    webPlate.rotation.y = -Math.PI / 2;
+    tiltGroup.add(webPlate);
+
+    // Blue & Red Spider-badge on headtube front
+    const headBadge = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.026, 0.026, 0.018, 12),
+      frameMat
+    );
+    headBadge.rotation.x = Math.PI / 2;
+    headBadge.position.set(0, (headTop.y + headBottom.y) * 0.5, (headTop.z + headBottom.z) * 0.5 - 0.025);
+    tiltGroup.add(headBadge);
   }
 
   if (bikeModel.id === 'downhill-pro' || bikeModel.id === 'mtb-enduro') {
@@ -402,12 +919,13 @@ export function createBicycleRig(
   // Chainstays & Seatstays
   const rearLeft = new THREE.Vector3(-0.055, axleY, 0.56);
   const rearRight = new THREE.Vector3(0.055, axleY, 0.56);
-  const stayMat = proNeonMagentaMat ?? frameMat;
+  const chainStayMat = proNeonCyanLedMat ?? spideyBlueMat ?? frameMat;
+  const seatStayMat = proNeonMagentaLedMat ?? frameMat;
   tiltGroup.add(
-    makeTubeBetween(new THREE.Vector3(-0.03, bbPos.y, bbPos.z), rearLeft, 0.014 * ts, frameMat, false),
-    makeTubeBetween(new THREE.Vector3(0.03, bbPos.y, bbPos.z), rearRight, 0.014 * ts, frameMat, false),
-    makeTubeBetween(seatCluster, rearLeft, 0.012 * ts, stayMat, false),
-    makeTubeBetween(seatCluster, rearRight, 0.012 * ts, stayMat, false)
+    makeTubeBetween(new THREE.Vector3(-0.03, bbPos.y, bbPos.z), rearLeft, 0.014 * ts, chainStayMat, false),
+    makeTubeBetween(new THREE.Vector3(0.03, bbPos.y, bbPos.z), rearRight, 0.014 * ts, chainStayMat, false),
+    makeTubeBetween(seatCluster, rearLeft, 0.012 * ts, seatStayMat, false),
+    makeTubeBetween(seatCluster, rearRight, 0.012 * ts, seatStayMat, false)
   );
 
   // Seatpost & Saddle
@@ -440,13 +958,15 @@ export function createBicycleRig(
   const frontWheel = buildWheel(
     wheelRadius,
     wheelOpt.tireThickness,
-    wheelOpt.deepRim || isProNeon || isProGold,
-    wheelOpt.spokeCount,
+    wheelOpt.deepRim || isProNeon || isProGold || isProSpiderman,
+    isProNeon ? Math.max(10, wheelOpt.spokeCount) : wheelOpt.spokeCount,
     tireMat,
     alloyMat,
     rimDeepMat,
-    alloyMat,
-    wheelAccentMat
+    wheelSpokeMat,
+    wheelAccentMat,
+    wheelSecondaryMat,
+    wheelAltSpokeMat
   );
   frontWheel.position.copy(localAxle);
   frontAssembly.add(frontWheel);
@@ -455,8 +975,8 @@ export function createBicycleRig(
   const forkCrown = new THREE.Vector3(0, -0.14, -0.04);
   const forkTopY = forkOpt.isDoubleCrown ? 0.09 : 0;
   frontAssembly.add(makeTubeBetween(new THREE.Vector3(0, forkTopY, 0), forkCrown, 0.022, carbonMat));
-  const bladeMat = forkOpt.isSuspension ? stanchionMat : carbonMat;
-  const lowerMat = forkOpt.isSuspension ? carbonMat : frameMat;
+  const bladeMat = proNeonCyanLedMat ?? (forkOpt.isSuspension ? stanchionMat : spideyBlueMat ?? carbonMat);
+  const lowerMat = proNeonMagentaLedMat ?? (forkOpt.isSuspension ? carbonMat : frameMat);
 
   for (const side of [-1, 1]) {
     const xOff = side * 0.058;
@@ -470,13 +990,13 @@ export function createBicycleRig(
     frontAssembly.add(makeTubeBetween(upperStart, midJoint, forkOpt.isSuspension ? 0.018 : 0.015, bladeMat));
     frontAssembly.add(makeTubeBetween(midJoint, axlePt, forkOpt.isSuspension ? 0.022 : 0.014, lowerMat));
   }
-  if (forkOpt.isSuspension) {
+  if (forkOpt.isSuspension || isProNeon) {
     frontAssembly.add(
       makeTubeBetween(
         new THREE.Vector3(-0.058, -0.25, -0.075),
         new THREE.Vector3(0.058, -0.25, -0.075),
         0.014,
-        carbonMat,
+        proNeonCyanLedMat ?? carbonMat,
         false
       )
     );
@@ -486,11 +1006,14 @@ export function createBicycleRig(
   const stemTop = new THREE.Vector3(0, 0.1 + barOpt.rise * 0.5, 0);
   const stemFront = new THREE.Vector3(0, 0.12 + barOpt.rise, -0.1);
   frontAssembly.add(makeTubeBetween(new THREE.Vector3(0, 0, 0), stemTop, 0.016, alloyMat, false));
-  frontAssembly.add(makeTubeBetween(stemTop, stemFront, 0.018, alloyMat, false));
+  frontAssembly.add(makeTubeBetween(stemTop, stemFront, 0.018, proNeonCyanLedMat ?? alloyMat, false));
 
   const halfBar = barOpt.width / 2;
   if (barOpt.isDrop) {
-    const barCenter = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, barOpt.width, 8), carbonMat);
+    const barCenter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, barOpt.width, 8),
+      proNeonCyanLedMat ?? carbonMat
+    );
     barCenter.rotation.z = Math.PI / 2;
     barCenter.position.copy(stemFront);
     frontAssembly.add(barCenter);
@@ -500,41 +1023,57 @@ export function createBicycleRig(
       const shoulder = new THREE.Vector3(side * halfBar, stemFront.y, stemFront.z);
       const hood = new THREE.Vector3(side * halfBar + flare * 0.4, stemFront.y - 0.02, stemFront.z - 0.09);
       const dropEnd = new THREE.Vector3(side * halfBar + flare, stemFront.y - 0.13, stemFront.z - 0.02);
-      frontAssembly.add(makeTubeBetween(shoulder, hood, 0.014, tireMat, false));
-      frontAssembly.add(makeTubeBetween(hood, dropEnd, 0.014, tireMat, false));
+      frontAssembly.add(makeTubeBetween(shoulder, hood, 0.014, spideyBlueMat ?? tireMat, false));
+      frontAssembly.add(makeTubeBetween(hood, dropEnd, 0.014, proNeonMagentaLedMat ?? tireMat, false));
     }
   } else {
     const centerPt = new THREE.Vector3(0, stemFront.y, stemFront.z);
     const leftTip = new THREE.Vector3(-halfBar, stemFront.y + barOpt.rise * 0.5, stemFront.z + 0.03);
     const rightTip = new THREE.Vector3(halfBar, stemFront.y + barOpt.rise * 0.5, stemFront.z + 0.03);
     frontAssembly.add(
-      makeTubeBetween(centerPt, leftTip, 0.016, carbonMat, false),
-      makeTubeBetween(centerPt, rightTip, 0.016, carbonMat, false),
+      makeTubeBetween(centerPt, leftTip, 0.016, proNeonCyanLedMat ?? carbonMat, false),
+      makeTubeBetween(centerPt, rightTip, 0.016, proNeonCyanLedMat ?? carbonMat, false),
       makeTubeBetween(
         new THREE.Vector3(-halfBar * 0.65, stemFront.y + barOpt.rise * 0.32, stemFront.z + 0.02),
         leftTip,
         0.021,
-        tireMat,
+        proNeonMagentaLedMat ?? tireMat,
         false
       ),
       makeTubeBetween(
         new THREE.Vector3(halfBar * 0.65, stemFront.y + barOpt.rise * 0.32, stemFront.z + 0.02),
         rightTip,
         0.021,
-        tireMat,
+        proNeonMagentaLedMat ?? tireMat,
         false
       )
     );
   }
 
-  // Headlight + SpotLight
-  const lampHousing = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.028, 0.032, 0.07, 8),
-    alloyMat
-  );
-  lampHousing.rotation.x = Math.PI / 2;
-  lampHousing.position.set(0, stemFront.y - 0.03, stemFront.z - 0.04);
-  frontAssembly.add(lampHousing);
+  // Headlight + SpotLight (or Spider-Man Dual Glowing Eye LEDs)
+  if (spideyEyeLedMat) {
+    const maskFairing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.068, 0.06),
+      frameMat
+    );
+    maskFairing.position.set(0, stemFront.y - 0.03, stemFront.z - 0.045);
+    frontAssembly.add(maskFairing);
+
+    for (const side of [-1, 1]) {
+      const eyeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.022, 0.02), spideyEyeLedMat);
+      eyeMesh.position.set(side * 0.036, stemFront.y - 0.024, stemFront.z - 0.072);
+      eyeMesh.rotation.z = side * 0.34;
+      frontAssembly.add(eyeMesh);
+    }
+  } else {
+    const lampHousing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.032, 0.07, 8),
+      proNeonCyanLedMat ?? alloyMat
+    );
+    lampHousing.rotation.x = Math.PI / 2;
+    lampHousing.position.set(0, stemFront.y - 0.03, stemFront.z - 0.04);
+    frontAssembly.add(lampHousing);
+  }
 
   const headlight = new THREE.SpotLight(0xfffbeb, 0, 36, Math.PI / 5, 0.55, 1.5);
   headlight.position.set(0, stemFront.y - 0.03, stemFront.z - 0.08);
@@ -587,8 +1126,9 @@ export function createBicycleRig(
   crankGroup.add(leftPedal, rightPedal);
 
   // ===========================================================================
-  // SCULPTED ATHLETIC CYCLIST ANATOMY (Forward aero tuck, attached shoulders,
-  // sculpted arms, cycling gloves + visible fingers/thumbs gripping handlebars)
+  // REALISTIC ANATOMICAL CYCLIST (Sculpted Lathe torso/calves/shorts, textured
+  // human face + 3D nose/ears/hair, street cap or helmet, articulated fingers,
+  // and level-pedal skate/cycling sneakers)
   // ===========================================================================
   const riderRoot = new THREE.Group();
   tiltGroup.add(riderRoot);
@@ -599,113 +1139,266 @@ export function createBicycleRig(
   riderTorso.position.set(0, torsoBaseY, torsoBaseZ);
   riderRoot.add(riderTorso);
 
-  // Pelvis / padded cycling shorts
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.098, 0.15, 12), shortsMat);
-  pelvis.scale.set(1.24, 1, 0.88);
-  pelvis.position.set(0, 0.03, 0);
-  pelvis.rotation.x = -0.35;
+  // Sculpted pelvis & relaxed athletic shorts waistband
+  const pelvis = new THREE.Mesh(
+    new THREE.SphereGeometry(0.118, 16, 12),
+    shortsMat
+  );
+  pelvis.scale.set(1.24, 0.78, 0.92);
+  pelvis.position.set(0, 0.025, 0.005);
+  pelvis.rotation.x = -0.32;
   pelvis.castShadow = true;
   riderTorso.add(pelvis);
 
-  // Forward aero lean angle (-X rotation tilts +Y forward toward -Z handlebars!)
-  const leanPitch = barOpt.isDrop ? 0.72 : 0.58;
+  // Forward athletic lean angle (-X rotation tilts +Y forward toward -Z handlebars!)
+  const leanPitch = barOpt.isDrop ? 0.7 : 0.56;
   const spineGroup = new THREE.Group();
-  spineGroup.position.set(0, 0.06, -0.02);
+  spineGroup.position.set(0, 0.055, -0.02);
   spineGroup.rotation.x = -leanPitch;
   riderTorso.add(spineGroup);
 
-  // Lower abdomen / tapered athletic waist
-  const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.096, 0.22, 12), jerseyMat);
-  abdomen.scale.set(1.18, 1, 0.78);
-  abdomen.position.set(0, 0.11, 0);
-  abdomen.castShadow = true;
-  spineGroup.add(abdomen);
+  // Smooth anatomical Lathe torso (waist -> ribcage -> broad pecs/lats -> shoulder trap slope -> neck)
+  const torsoProfile = [
+    new THREE.Vector2(0.095, 0.0),
+    new THREE.Vector2(0.092, 0.075),
+    new THREE.Vector2(0.105, 0.165),
+    new THREE.Vector2(0.126, 0.275),
+    new THREE.Vector2(0.132, 0.355),
+    new THREE.Vector2(0.116, 0.402),
+    new THREE.Vector2(0.062, 0.436),
+    new THREE.Vector2(0.048, 0.442),
+  ];
+  const sculptedTorso = new THREE.Mesh(
+    new THREE.LatheGeometry(torsoProfile, 20),
+    jerseyMat
+  );
+  sculptedTorso.scale.set(1.22, 1, 0.8);
+  sculptedTorso.castShadow = true;
+  spineGroup.add(sculptedTorso);
 
-  // Ribcage / upper chest & back (broad athletic V-taper)
-  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.108, 0.24, 12), jerseyMat);
-  chest.scale.set(1.24, 1, 0.75);
-  chest.position.set(0, 0.295, 0);
-  chest.castShadow = true;
-  spineGroup.add(chest);
+  // Sculpted shirt hem cuff & rolled crewneck collar
+  const shirtHem = new THREE.Mesh(
+    new THREE.TorusGeometry(0.098, 0.012, 8, 22),
+    jerseyMat
+  );
+  shirtHem.rotation.x = Math.PI / 2;
+  shirtHem.scale.set(1.2, 0.8, 1);
+  shirtHem.position.set(0, 0.015, 0);
+  spineGroup.add(shirtHem);
 
-  // Dorsal jersey stripe & rear jersey pockets (+Z = cyclist's back)
-  const jerseyStripe = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.34, 0.022), jerseyAccentMat);
-  jerseyStripe.position.set(0, 0.215, 0.092);
-  spineGroup.add(jerseyStripe);
-
-  const rearPockets = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.09, 0.026), shortsMat);
-  rearPockets.position.set(0, 0.085, 0.08);
-  spineGroup.add(rearPockets);
-
-  // Broad Shoulder Yoke + Collar
-  const shoulderYoke = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.08, 0.13), jerseyMat);
-  shoulderYoke.position.set(0, 0.39, 0);
-  shoulderYoke.castShadow = true;
-  spineGroup.add(shoulderYoke);
-
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.066, 0.048, 10), jerseyAccentMat);
-  collar.position.set(0, 0.435, -0.005);
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.056, 0.014, 10, 20),
+    jerseyMat
+  );
+  collar.rotation.x = Math.PI / 2 + 0.18;
+  collar.scale.set(1.08, 0.92, 1);
+  collar.position.set(0, 0.438, -0.008);
   spineGroup.add(collar);
 
-  // Neck + Sculpted Head + Vented Aero Helmet
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.1, 10), skinMat);
-  neck.position.set(0, 0.47, -0.01);
-  neck.rotation.x = 0.26;
+  // Subtle dorsal racing trim & jersey pockets (+Z = back)
+  const rearPockets = new THREE.Mesh(
+    new THREE.BoxGeometry(0.162, 0.078, 0.022),
+    shortsMat
+  );
+  rearPockets.position.set(0, 0.085, 0.086);
+  spineGroup.add(rearPockets);
+
+  // "LA FUGA" Printed Jersey Panels (Back + Front Chest) on ALL player shirts
+  const laFugaTex = createLaFugaJerseyTexture(
+    rider.jerseyColor,
+    rider.helmetColor === '#151922' ? '#f59e0b' : rider.helmetColor
+  );
+  createdTextures.push(laFugaTex);
+  const laFugaMat = new THREE.MeshStandardMaterial({
+    map: laFugaTex,
+    transparent: true,
+    roughness: 0.62,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+
+  const backLogoPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.135), laFugaMat);
+  backLogoPanel.position.set(0, 0.295, 0.112);
+  backLogoPanel.rotation.x = 0.09;
+  spineGroup.add(backLogoPanel);
+
+  const chestLogoPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.125), laFugaMat);
+  chestLogoPanel.rotation.order = 'YXZ';
+  chestLogoPanel.rotation.y = Math.PI;
+  chestLogoPanel.rotation.x = 0.08;
+  chestLogoPanel.position.set(0, 0.295, -0.112);
+  spineGroup.add(chestLogoPanel);
+
+  // Realistic Neck + Sculpted Head (Eyes, Eyebrows, 3D Nose, Lips, Ears, Hair & Cap/Helmet)
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.043, 0.052, 0.115, 14),
+    skinMat
+  );
+  neck.position.set(0, 0.478, -0.01);
+  neck.rotation.x = 0.24;
   spineGroup.add(neck);
 
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.545, -0.032);
-  // Counter-rotate +leanPitch so cyclist looks forward along the trail
-  headGroup.rotation.x = leanPitch - 0.12;
+  headGroup.position.set(0, 0.562, -0.032);
+  // Counter-rotate so cyclist looks naturally forward along the trail
+  headGroup.rotation.x = leanPitch - 0.1;
   spineGroup.add(headGroup);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.088, 12, 10), skinMat);
-  cranium.scale.set(0.92, 1.05, 1.04);
+  // Textured cranium rotated +PI/2 around Y so u=0.5 faces directly forward (-Z)
+  const cranium = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09, 24, 18),
+    faceSkinMat
+  );
+  cranium.rotation.y = Math.PI / 2;
+  cranium.scale.set(1.03, 1.12, 0.89);
   cranium.castShadow = true;
   headGroup.add(cranium);
 
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), skinMat);
-  jaw.scale.set(0.88, 0.92, 1.05);
-  jaw.position.set(0, -0.048, -0.025);
+  // Sculpted jawline & chin blend
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.058, 16, 12), skinMat);
+  jaw.scale.set(0.84, 0.96, 0.94);
+  jaw.position.set(0, -0.052, -0.02);
   headGroup.add(jaw);
 
-  // Helmet outer shell & aero tail
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.106, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-    helmetMat
+  // 3D Nose bridge & tip
+  const noseBridge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.007, 0.013, 0.038, 10),
+    skinMat
   );
-  helmet.position.set(0, 0.02, 0.008);
-  helmet.rotation.x = -0.14;
-  helmet.scale.set(0.98, 0.92, rider.helmetStyle === 'aero' ? 1.34 : 1.18);
-  helmet.castShadow = true;
-  headGroup.add(helmet);
+  noseBridge.position.set(0, -0.004, -0.084);
+  noseBridge.rotation.x = -0.34;
+  headGroup.add(noseBridge);
 
-  for (const vx of [-0.036, 0, 0.036]) {
-    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.14), carbonMat);
-    vent.position.set(vx, 0.095, 0.01);
-    headGroup.add(vent);
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 8), skinMat);
+  noseTip.scale.set(1.05, 0.85, 1.05);
+  noseTip.position.set(0, -0.019, -0.092);
+  headGroup.add(noseTip);
+
+  // 3D Sculpted Ears on both sides
+  for (const side of [-1, 1] as const) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), skinMat);
+    ear.scale.set(0.42, 1.15, 0.72);
+    ear.position.set(side * 0.081, -0.006, 0.006);
+    ear.rotation.y = side * 0.18;
+    headGroup.add(ear);
   }
 
-  if (rider.helmetStyle === 'enduro' || rider.helmetStyle === 'fullface') {
-    const peak = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.015, 0.085), helmetMat);
-    peak.position.set(0, 0.068, -0.1);
-    peak.rotation.x = 0.14;
-    headGroup.add(peak);
-  }
-  if (rider.helmetStyle === 'fullface') {
-    const chinbar = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.018, 8, 14, Math.PI), helmetMat);
-    chinbar.rotation.x = Math.PI / 2 + 0.2;
-    chinbar.rotation.z = Math.PI;
-    chinbar.position.set(0, -0.05, -0.025);
-    headGroup.add(chinbar);
+  // Hair volume at nape & temples peeking cleanly below cap or helmet
+  const napeHair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.084, 16, 10, 0, Math.PI * 2, 0.15, Math.PI * 0.55),
+    hairMat
+  );
+  napeHair.position.set(0, 0.004, 0.018);
+  napeHair.scale.set(0.95, 1.02, 1.02);
+  headGroup.add(napeHair);
+
+  if (rider.helmetStyle === 'urban') {
+    // Realistic 6-panel Street Flat-Brim Cap (Gorra Urbana like the reference capture!)
+    const capProfile = [
+      new THREE.Vector2(0.095, -0.008),
+      new THREE.Vector2(0.095, 0.035),
+      new THREE.Vector2(0.084, 0.072),
+      new THREE.Vector2(0.056, 0.096),
+      new THREE.Vector2(0.0, 0.104),
+    ];
+    const capCrown = new THREE.Mesh(
+      new THREE.LatheGeometry(capProfile, 22),
+      helmetMat
+    );
+    capCrown.position.set(0, 0.022, 0.004);
+    capCrown.rotation.x = -0.1;
+    capCrown.scale.set(0.94, 1, 1.05);
+    capCrown.castShadow = true;
+    headGroup.add(capCrown);
+
+    // Top cap button
+    const capButton = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), helmetMat);
+    capButton.position.set(0, 0.125, 0.014);
+    headGroup.add(capButton);
+
+    // Sculpted Flat-Brim Peak (ExtrudeGeometry arc forward toward -Z)
+    const brimShape = new THREE.Shape();
+    brimShape.moveTo(-0.086, 0);
+    brimShape.quadraticCurveTo(-0.09, -0.098, 0, -0.114);
+    brimShape.quadraticCurveTo(0.09, -0.098, 0.086, 0);
+    brimShape.quadraticCurveTo(0, 0.016, -0.086, 0);
+    const brimGeo = new THREE.ExtrudeGeometry(brimShape, {
+      depth: 0.007,
+      bevelEnabled: true,
+      bevelThickness: 0.0025,
+      bevelSize: 0.0025,
+      bevelSegments: 2,
+    });
+    const capBrim = new THREE.Mesh(brimGeo, helmetMat);
+    capBrim.rotation.x = Math.PI / 2 - 0.05;
+    capBrim.position.set(0, 0.038, -0.068);
+    capBrim.castShadow = true;
+    headGroup.add(capBrim);
+
+    // Front embroidered emblem on cap crown
+    const capLogoTex = createCapLogoTexture(
+      rider.helmetColor === '#151922' ? '#38bdf8' : '#f59e0b'
+    );
+    createdTextures.push(capLogoTex);
+    const capBadge = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.062, 0.046),
+      new THREE.MeshStandardMaterial({
+        map: capLogoTex,
+        transparent: true,
+        roughness: 0.7,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      })
+    );
+    capBadge.rotation.y = Math.PI;
+    capBadge.rotation.x = 0.24;
+    capBadge.position.set(0, 0.066, -0.098);
+    headGroup.add(capBadge);
+  } else {
+    // Sculpted Modern Aero / Enduro / Full-Face Helmet
+    const helmetShell = new THREE.Mesh(
+      new THREE.SphereGeometry(0.105, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      helmetMat
+    );
+    helmetShell.position.set(0, 0.022, 0.008);
+    helmetShell.rotation.x = -0.12;
+    helmetShell.scale.set(0.97, 0.94, rider.helmetStyle === 'aero' ? 1.32 : 1.18);
+    helmetShell.castShadow = true;
+    headGroup.add(helmetShell);
+
+    for (const vx of [-0.034, 0, 0.034]) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.016, 0.138), carbonMat);
+      vent.position.set(vx, 0.098, 0.01);
+      headGroup.add(vent);
+    }
+
+    if (rider.helmetStyle === 'enduro' || rider.helmetStyle === 'fullface') {
+      const peak = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.014, 0.085), helmetMat);
+      peak.position.set(0, 0.068, -0.1);
+      peak.rotation.x = 0.14;
+      headGroup.add(peak);
+    }
+    if (rider.helmetStyle === 'fullface') {
+      const chinbar = new THREE.Mesh(
+        new THREE.TorusGeometry(0.092, 0.017, 10, 18, Math.PI),
+        helmetMat
+      );
+      chinbar.rotation.x = Math.PI / 2 + 0.2;
+      chinbar.rotation.z = Math.PI;
+      chinbar.position.set(0, -0.052, -0.025);
+      headGroup.add(chinbar);
+    }
+
+    // Wrap-around cycling visor/sunglasses for racing helmets
+    if (rider.helmetStyle === 'aero' || rider.helmetStyle === 'fullface') {
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, 0.058), visorMat);
+      visor.position.set(0, 0.014, -0.078);
+      headGroup.add(visor);
+    }
   }
 
-  // Wrap-around sunglasses visor
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.142, 0.034, 0.065), visorMat);
-  visor.position.set(0, 0.012, -0.075);
-  headGroup.add(visor);
-
-  // Articulated 2-Segment Arms (shoulderPivot -> elbow -> forearmPivot -> hand) for handlebar grip + elbow strikes
+  // Articulated Muscular 2-Segment Arms (shoulder -> short-sleeve cuff -> bicep -> forearm -> palm + 4 fingers + thumb)
   interface ArmStrikeRig {
     side: -1 | 1;
     shoulderPivot: THREE.Group;
@@ -714,17 +1407,18 @@ export function createBicycleRig(
   const armRigs: ArmStrikeRig[] = [];
 
   for (const side of [-1, 1] as const) {
-    // Shoulder socket matched directly to spineGroup shoulderYoke edge (rotated by -leanPitch)
+    // Shoulder socket matched directly to sculpted torso shoulder edge
     const shoulder = new THREE.Vector3(
-      side * 0.165,
-      0.06 + Math.cos(leanPitch) * 0.39,
-      -0.02 - Math.sin(leanPitch) * 0.39
+      side * 0.168,
+      0.055 + Math.cos(leanPitch) * 0.375,
+      -0.02 - Math.sin(leanPitch) * 0.375
     );
     const shoulderPivot = new THREE.Group();
     shoulderPivot.position.copy(shoulder);
     riderTorso.add(shoulderPivot);
 
-    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), jerseyMat);
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), jerseyMat);
+    deltoid.scale.set(0.95, 1.05, 1.0);
     shoulderPivot.add(deltoid);
 
     // Exact grip position in tiltGroup -> converted into riderTorso space
@@ -740,22 +1434,29 @@ export function createBicycleRig(
     const wrist = new THREE.Vector3(
       gripLocalX,
       headTop.y + gripLocalY - torsoBaseY + 0.018,
-      headTop.z + gripLocalZ - torsoBaseZ + 0.028
+      headTop.z + gripLocalZ - torsoBaseZ + 0.026
     );
 
     const elbow = new THREE.Vector3()
       .addVectors(shoulder, wrist)
       .multiplyScalar(0.5)
-      .add(new THREE.Vector3(side * 0.04, -0.075, 0.075));
+      .add(new THREE.Vector3(side * 0.045, -0.068, 0.07));
 
     const relElbow = elbow.clone().sub(shoulder);
-    const relSleeveEnd = new THREE.Vector3().lerpVectors(new THREE.Vector3(0, 0, 0), relElbow, 0.62);
-    shoulderPivot.add(
-      makeTaperedSegment(new THREE.Vector3(0, 0, 0), relSleeveEnd, 0.048, 0.04, jerseyMat),
-      makeTaperedSegment(relSleeveEnd, relElbow, 0.039, 0.035, skinMat)
-    );
+    const relSleeveEnd = new THREE.Vector3().lerpVectors(new THREE.Vector3(0, 0, 0), relElbow, 0.56);
 
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), skinMat);
+    // Draped T-shirt sleeve + cuff edge + muscular bicep/tricep
+    const sleeveMesh = makeTaperedSegment(
+      new THREE.Vector3(0, 0, 0),
+      relSleeveEnd,
+      0.056,
+      0.051,
+      jerseyMat
+    );
+    const bicepMesh = makeTaperedSegment(relSleeveEnd, relElbow, 0.042, 0.036, skinMat);
+    shoulderPivot.add(sleeveMesh, bicepMesh);
+
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), skinMat);
     elbowJoint.position.copy(relElbow);
     shoulderPivot.add(elbowJoint);
 
@@ -764,11 +1465,16 @@ export function createBicycleRig(
     shoulderPivot.add(forearmPivot);
 
     const relWrist = wrist.clone().sub(elbow);
-    forearmPivot.add(
-      makeTaperedSegment(new THREE.Vector3(0, 0, 0), relWrist, 0.035, 0.027, skinMat)
+    const forearmMesh = makeTaperedSegment(
+      new THREE.Vector3(0, 0, 0),
+      relWrist,
+      0.038,
+      0.025,
+      skinMat
     );
+    forearmPivot.add(forearmMesh);
 
-    // Sculpted Glove + Hand + Fingers + Thumb wrapped onto handlebar grip
+    // Sculpted Anatomical Hand + 4 Fingers + Thumb gripping the handlebar
     const handGroup = new THREE.Group();
     handGroup.position.set(
       gripLocalX - elbow.x,
@@ -776,90 +1482,157 @@ export function createBicycleRig(
       headTop.z + gripLocalZ - torsoBaseZ - elbow.z
     );
 
-    const glovePalm = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.04, 0.062), jerseyAccentMat);
-    glovePalm.position.set(0, 0.012, 0.015);
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 10), skinMat);
+    palm.scale.set(1.05, 0.62, 1.12);
+    palm.position.set(0, 0.011, 0.012);
+    handGroup.add(palm);
 
-    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.034, 0.052), skinMat);
-    fingers.position.set(0, -0.002, -0.016);
-    fingers.rotation.x = 0.45;
+    // 4 individual fingers wrapped smoothly around the bar grip
+    const fingerGeo = new THREE.CapsuleGeometry(0.0072, 0.024, 4, 6);
+    for (let f = 0; f < 4; f++) {
+      const fx = (f - 1.5) * 0.0135;
+      const finger = new THREE.Mesh(fingerGeo, skinMat);
+      finger.position.set(fx, -0.001, -0.017);
+      finger.rotation.x = 0.72;
+      handGroup.add(finger);
+    }
 
-    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.024, 0.044), skinMat);
-    thumb.position.set(-side * 0.026, 0.006, -0.004);
-    thumb.rotation.y = side * 0.35;
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.022, 4, 6), skinMat);
+    thumb.position.set(-side * 0.026, 0.005, -0.002);
+    thumb.rotation.z = side * 0.55;
+    thumb.rotation.x = 0.45;
+    handGroup.add(thumb);
 
-    handGroup.add(glovePalm, fingers, thumb);
     forearmPivot.add(handGroup);
 
     armRigs.push({ side, shoulderPivot, forearmPivot });
   }
 
   // ===========================================================================
-  // ARTICULATED 2-BONE IK LEGS + SOCKS + CYCLING SHOES
+  // ARTICULATED 2-BONE IK LEGS + RELAXED SHORTS + SCULPTED CALVES + SKATE SNEAKERS
   // ===========================================================================
   const hipY = saddleY - 0.015;
   const hipZ = 0.27;
   const thighLen = 0.39;
   const shinLen = 0.38;
 
+  // Build realistic skate/BMX sneaker side profile extruded & trimmed with white foxing sole
+  const sneakerBodyShape = new THREE.Shape();
+  sneakerBodyShape.moveTo(0.052, -0.022);
+  sneakerBodyShape.lineTo(-0.145, -0.022);
+  sneakerBodyShape.quadraticCurveTo(-0.16, -0.002, -0.14, 0.014);
+  sneakerBodyShape.lineTo(-0.068, 0.028);
+  sneakerBodyShape.lineTo(-0.022, 0.044);
+  sneakerBodyShape.lineTo(0.044, 0.036);
+  sneakerBodyShape.quadraticCurveTo(0.062, 0.01, 0.052, -0.022);
+  const sneakerUpperGeo = new THREE.ExtrudeGeometry(sneakerBodyShape, {
+    depth: 0.072,
+    bevelEnabled: true,
+    bevelThickness: 0.007,
+    bevelSize: 0.005,
+    bevelSegments: 2,
+  });
+  sneakerUpperGeo.translate(0, 0, -0.036);
+
+  const sneakerSoleShape = new THREE.Shape();
+  sneakerSoleShape.moveTo(0.056, -0.044);
+  sneakerSoleShape.lineTo(-0.152, -0.044);
+  sneakerSoleShape.quadraticCurveTo(-0.164, -0.032, -0.152, -0.018);
+  sneakerSoleShape.lineTo(0.056, -0.018);
+  sneakerSoleShape.closePath();
+  const sneakerSoleGeo = new THREE.ExtrudeGeometry(sneakerSoleShape, {
+    depth: 0.078,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+  });
+  sneakerSoleGeo.translate(0, 0, -0.039);
+
+  // Anatomical gastrocnemius calf profile (full upper calf tapering to ankle)
+  const calfProfile = [
+    new THREE.Vector2(0.03, -shinLen),
+    new THREE.Vector2(0.032, -shinLen * 0.78),
+    new THREE.Vector2(0.046, -shinLen * 0.44),
+    new THREE.Vector2(0.051, -shinLen * 0.28),
+    new THREE.Vector2(0.045, -shinLen * 0.1),
+    new THREE.Vector2(0.042, 0),
+  ];
+  const calfLatheGeo = new THREE.LatheGeometry(calfProfile, 14);
+
   const buildLegRig = (sideX: number) => {
     const thighGroup = new THREE.Group();
     thighGroup.position.set(sideX, hipY, hipZ);
     riderRoot.add(thighGroup);
 
+    // Relaxed-fit athletic shorts leg (wider cuff like street/enduro shorts)
     const shortsLeg = makeTaperedSegment(
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, -thighLen * 0.68, 0),
-      0.064,
-      0.052,
-      shortsMat
+      new THREE.Vector3(0, -thighLen * 0.72, 0),
+      0.072,
+      0.066,
+      shortsMat,
+      true
     );
     const lowerThigh = makeTaperedSegment(
       new THREE.Vector3(0, -thighLen * 0.68, 0),
       new THREE.Vector3(0, -thighLen, 0),
-      0.05,
-      0.042,
+      0.052,
+      0.043,
       skinMat
     );
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), skinMat);
-    knee.position.set(0, -thighLen, 0);
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), skinMat);
+    knee.scale.set(0.95, 1.0, 1.06);
+    knee.position.set(0, -thighLen, -0.005);
     thighGroup.add(shortsLeg, lowerThigh, knee);
 
     const shinGroup = new THREE.Group();
     shinGroup.position.set(0, -thighLen, 0);
     thighGroup.add(shinGroup);
 
-    const calf = makeTaperedSegment(
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, -shinLen * 0.78, 0),
-      0.043,
-      0.03,
-      skinMat
-    );
+    const calf = new THREE.Mesh(calfLatheGeo, skinMat);
+    calf.castShadow = true;
+
     const sock = makeTaperedSegment(
       new THREE.Vector3(0, -shinLen * 0.78, 0),
       new THREE.Vector3(0, -shinLen, 0),
+      0.033,
       0.031,
-      0.029,
-      jerseyAccentMat
+      shoeSoleMat,
+      false
     );
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.056, 0.19), shoeMat);
-    shoe.position.set(0, -shinLen - 0.015, -0.045);
-    shoe.castShadow = true;
 
-    const shoeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.016, 0.14), jerseyAccentMat);
-    shoeStripe.position.set(0, -shinLen - 0.015, -0.04);
-    shinGroup.add(calf, sock, shoe, shoeStripe);
+    const ankleGroup = new THREE.Group();
+    ankleGroup.position.set(0, -shinLen, 0);
 
-    return { thighGroup, shinGroup };
+    const sneakerUpper = new THREE.Mesh(sneakerUpperGeo, shoeMat);
+    sneakerUpper.rotation.y = -Math.PI / 2;
+    sneakerUpper.castShadow = true;
+
+    const sneakerSole = new THREE.Mesh(sneakerSoleGeo, shoeSoleMat);
+    sneakerSole.rotation.y = -Math.PI / 2;
+
+    // White shoelace bars on top of sneaker vamp
+    for (let l = 0; l < 3; l++) {
+      const lace = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.008, 0.01), shoeSoleMat);
+      lace.position.set(0, 0.025 + l * 0.006, -0.088 + l * 0.02);
+      ankleGroup.add(lace);
+    }
+
+    ankleGroup.add(sneakerUpper, sneakerSole);
+    shinGroup.add(calf, sock, ankleGroup);
+
+    return { thighGroup, shinGroup, ankleGroup };
   };
 
-  const leftLeg = buildLegRig(-0.09);
-  const rightLeg = buildLegRig(0.09);
+  const leftLeg = buildLegRig(-0.095);
+  const rightLeg = buildLegRig(0.095);
 
-  // Solve 2-bone leg IK in the YZ plane so rider's feet smoothly follow the pedals
+  // Solve 2-bone leg IK in the YZ plane so rider's feet smoothly follow the pedals & stay level
   const solveLegIK = (
     thighGroup: THREE.Group,
     shinGroup: THREE.Group,
+    ankleGroup: THREE.Group,
     pedalY: number,
     pedalZ: number
   ) => {
@@ -887,6 +1660,8 @@ export function createBicycleRig(
 
     thighGroup.rotation.x = thighPitch;
     shinGroup.rotation.x = shinRelPitch;
+    // Keep sneaker sole horizontal & planted cleanly on pedal throughout crank rotation
+    ankleGroup.rotation.x = -(thighPitch + shinRelPitch) * 0.9;
   };
 
   // ===========================================================================
@@ -979,8 +1754,8 @@ export function createBicycleRig(
       const rPedalY = bbPos.y + Math.cos(crankAngle) * crankRadius;
       const rPedalZ = bbPos.z - Math.sin(crankAngle) * crankRadius;
 
-      solveLegIK(leftLeg.thighGroup, leftLeg.shinGroup, lPedalY + 0.04, lPedalZ);
-      solveLegIK(rightLeg.thighGroup, rightLeg.shinGroup, rPedalY + 0.04, rPedalZ);
+      solveLegIK(leftLeg.thighGroup, leftLeg.shinGroup, leftLeg.ankleGroup, lPedalY + 0.04, lPedalZ);
+      solveLegIK(rightLeg.thighGroup, rightLeg.shinGroup, rightLeg.ankleGroup, rPedalY + 0.04, rPedalZ);
 
       // Keep hands anchored cleanly on bars while body subtly leans & bobs
       const jab =
@@ -1041,6 +1816,7 @@ export function createBicycleRig(
           }
         }
       });
+      createdTextures.forEach((tex) => tex.dispose());
     },
   };
 }

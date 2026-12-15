@@ -245,6 +245,37 @@ export class BikeAudioEngine {
     osc.stop(now + 0.22);
   }
 
+  public playBikeCollisionSparks() {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Metallic frame clank + crisp spark snap
+    const clank = this.ctx.createOscillator();
+    const clankGain = this.ctx.createGain();
+    clank.type = 'triangle';
+    clank.frequency.setValueAtTime(840, now);
+    clank.frequency.exponentialRampToValueAtTime(210, now + 0.11);
+    clankGain.gain.setValueAtTime(0.28, now);
+    clankGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    clank.connect(clankGain);
+    clankGain.connect(this.masterGain);
+    clank.start(now);
+    clank.stop(now + 0.15);
+
+    const sparkPing = this.ctx.createOscillator();
+    const sparkGain = this.ctx.createGain();
+    sparkPing.type = 'sine';
+    sparkPing.frequency.setValueAtTime(2200, now);
+    sparkPing.frequency.exponentialRampToValueAtTime(680, now + 0.09);
+    sparkGain.gain.setValueAtTime(0.14, now);
+    sparkGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    sparkPing.connect(sparkGain);
+    sparkGain.connect(this.masterGain);
+    sparkPing.start(now);
+    sparkPing.stop(now + 0.11);
+  }
+
   public playPowerupPickup() {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
