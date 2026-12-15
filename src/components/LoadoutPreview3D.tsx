@@ -94,12 +94,16 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
       return;
     }
 
+    const initW = Math.max(container.clientWidth || 320, 1);
+    const initH = Math.max(container.clientHeight || 240, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(container.clientWidth || 320, container.clientHeight || 240);
+    renderer.setSize(initW, initH, false);
     renderer.domElement.style.display = 'block';
+    renderer.domElement.style.position = 'absolute';
+    renderer.domElement.style.inset = '0';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
@@ -157,19 +161,31 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
 
     sceneDataRef.current = { scene, rig, shadowTex };
 
-    const handleResize = () => {
-      const w = container.clientWidth || 320;
-      const h = container.clientHeight || 240;
+    let disposed = false;
+    let lastW = initW;
+    let lastH = initH;
+    let resizeRafId = 0;
+    const applyResize = () => {
+      resizeRafId = 0;
+      if (disposed) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w <= 0 || h <= 0 || (w === lastW && h === lastH)) return;
+      lastW = w;
+      lastH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
+    };
+    const handleResize = () => {
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(applyResize);
     };
     const resizeObs = new ResizeObserver(handleResize);
     resizeObs.observe(container);
 
     const clock = new THREE.Clock();
     let frameId = 0;
-    let disposed = false;
     let curDist = CAMERA_PRESETS[focusZoneRef.current].dist;
     let curHeight = CAMERA_PRESETS[focusZoneRef.current].height;
     let curLookY = CAMERA_PRESETS[focusZoneRef.current].lookY;
@@ -214,6 +230,7 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       resizeObs.disconnect();
       if (sceneDataRef.current) {
         sceneDataRef.current.rig.dispose();
@@ -304,7 +321,7 @@ export const LoadoutPreview3D: React.FC<LoadoutPreview3DProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="w-full h-52 sm:h-60 md:flex-1 md:min-h-[300px] cursor-grab active:cursor-grabbing touch-none"
+        className="relative overflow-hidden w-full h-52 sm:h-60 md:flex-1 md:min-h-[300px] cursor-grab active:cursor-grabbing touch-none"
       >
         {webglUnavailable && (
           <div className="w-full h-full flex items-center justify-center p-4 text-center text-xs text-slate-400">
