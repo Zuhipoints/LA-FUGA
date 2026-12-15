@@ -408,6 +408,145 @@
         }
       },
       "required": ["uid", "playerName", "bestTimeSeconds", "bestDistanceMeters", "bikeModelId", "updatedAt"]
+    },
+    "PagoMovilRequest": {
+      "title": "PagoMovilRequest",
+      "description": "Solicitud de recarga de monedas por PagoMóvil (0102) calculada a tasa oficial BCV para validación en Firebase",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "packageId": {
+          "type": "string",
+          "enum": ["pack-starter", "pack-popular", "pack-pro", "pack-elite", "pack-legend"],
+          "maxLength": 32
+        },
+        "coins": {
+          "type": "integer"
+        },
+        "usdAmount": {
+          "type": "number"
+        },
+        "bcvRate": {
+          "type": "number"
+        },
+        "expectedBs": {
+          "type": "number"
+        },
+        "paidBs": {
+          "type": "number"
+        },
+        "senderPhoneLast4": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "referenceLast6": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "targetBank": {
+          "type": "string",
+          "enum": ["0102"],
+          "maxLength": 4
+        },
+        "targetCedula": {
+          "type": "string",
+          "enum": ["20754001"],
+          "maxLength": 16
+        },
+        "targetPhone": {
+          "type": "string",
+          "enum": ["04128064774"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 16
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "playerName",
+        "packageId",
+        "coins",
+        "usdAmount",
+        "bcvRate",
+        "expectedBs",
+        "paidBs",
+        "senderPhoneLast4",
+        "referenceLast6",
+        "targetBank",
+        "targetCedula",
+        "targetPhone",
+        "status",
+        "rejectionReason",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PagoMovilRefLock": {
+      "title": "PagoMovilRefLock",
+      "description": "Bloqueo único por últimos 6 dígitos de referencia PagoMóvil para evitar reuso de comprobantes",
+      "type": "object",
+      "properties": {
+        "referenceLast6": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "requestId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["referenceLast6", "uid", "requestId", "createdAt"]
     }
   },
   "firestore": {
@@ -430,6 +569,14 @@
     "/matches/{matchId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/MatchPlayer" },
       "description": "Corredores inscritos en cada sala con equipo, estado listo y posición en vivo"
+    },
+    "/pagomovil_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PagoMovilRequest" },
+      "description": "Reportes de PagoMóvil enviados por jugadores y validados por el administrador"
+    },
+    "/pagomovil_refs/{refDigits}": {
+      "schema": { "$ref": "#/entities/PagoMovilRefLock" },
+      "description": "Índice anti-duplicado de referencias PagoMóvil de 6 dígitos"
     }
   }
 }

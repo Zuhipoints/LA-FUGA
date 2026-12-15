@@ -74,21 +74,80 @@ export function getPrizeForPlacement(phaseSize: PhaseSize, finishOrder: number):
   return 0;
 }
 
+export const ADMIN_VALIDATOR_EMAIL = 'cristhiangriman001@gmail.com';
+
+export const PAGOMOVIL_RECIPIENT = {
+  bankCode: '0102',
+  bankName: 'Banco de Venezuela',
+  cedula: '20754001',
+  phone: '04128064774',
+} as const;
+
 export interface CoinShopPackage {
   id: string;
   coins: number;
   priceUsd: string;
+  priceUsdValue: number;
   badge?: string;
   bonusLabel?: string;
 }
 
 export const COIN_SHOP_PACKAGES: CoinShopPackage[] = [
-  { id: 'pack-starter', coins: 2500, priceUsd: '$1.99' },
-  { id: 'pack-popular', coins: 7500, priceUsd: '$4.99', badge: 'Popular', bonusLabel: '+15% extra' },
-  { id: 'pack-pro', coins: 18000, priceUsd: '$9.99', bonusLabel: '+25% extra' },
-  { id: 'pack-elite', coins: 45000, priceUsd: '$19.99', badge: 'Mejor Valor', bonusLabel: '+40% extra' },
-  { id: 'pack-legend', coins: 120000, priceUsd: '$49.99', bonusLabel: 'Máximo ahorro' },
+  { id: 'pack-starter', coins: 2500, priceUsd: '$1.99', priceUsdValue: 1.99 },
+  {
+    id: 'pack-popular',
+    coins: 7500,
+    priceUsd: '$4.99',
+    priceUsdValue: 4.99,
+    badge: 'Popular',
+    bonusLabel: '+15% extra',
+  },
+  {
+    id: 'pack-pro',
+    coins: 18000,
+    priceUsd: '$9.99',
+    priceUsdValue: 9.99,
+    bonusLabel: '+25% extra',
+  },
+  {
+    id: 'pack-elite',
+    coins: 45000,
+    priceUsd: '$19.99',
+    priceUsdValue: 19.99,
+    badge: 'Mejor Valor',
+    bonusLabel: '+40% extra',
+  },
+  {
+    id: 'pack-legend',
+    coins: 120000,
+    priceUsd: '$49.99',
+    priceUsdValue: 49.99,
+    bonusLabel: 'Máximo ahorro',
+  },
 ];
+
+export type PagoMovilStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PagoMovilRequestDoc {
+  id: string;
+  uid: string;
+  playerName: string;
+  packageId: string;
+  coins: number;
+  usdAmount: number;
+  bcvRate: number;
+  expectedBs: number;
+  paidBs: number;
+  senderPhoneLast4: string;
+  referenceLast6: string;
+  targetBank: string;
+  targetCedula: string;
+  targetPhone: string;
+  status: PagoMovilStatus;
+  rejectionReason: string;
+  reviewedBy: string;
+  createdAt?: unknown;
+}
 
 export interface LeaderboardEntryDoc {
   uid: string;

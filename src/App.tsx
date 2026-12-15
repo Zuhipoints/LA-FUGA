@@ -28,6 +28,7 @@ import { auth } from './firebase';
 import type { BikeInputState } from './physics/bikePhysics';
 import {
   abandonMultiplayerMatch,
+  approvePagoMovilRequest,
   claimMultiplayerPrize,
   claimOrReleaseCustomName,
   clearUserActiveMatch,
@@ -39,16 +40,19 @@ import {
   joinMatchRoom,
   leaveWaitingRoom,
   payEntryAndMarkReady,
-  purchasePrototypeCoinPack,
   purchaseShopItem,
+  rejectPagoMovilRequest,
   saveUserLoadout,
   selectTeamInLobby,
   signInWithGoogle,
   signOutUser,
   submitLeaderboardRecord,
+  submitPagoMovilRequest,
   subscribeMatchRoom,
+  subscribePendingPagoMovilRequestsForAdmin,
   subscribeTopLeaderboard,
   subscribeToUserProfile,
+  subscribeUserPagoMovilRequests,
   subscribeWaitingMatches,
   syncPlayerTelemetry,
   type ShopCategory,
@@ -62,11 +66,13 @@ import type {
 } from './types/city';
 import { DEFAULT_LOADOUT, type PlayerLoadout } from './types/customization';
 import {
+  ADMIN_VALIDATOR_EMAIL,
   getPrizeForPlacement,
   TEAM_CONFIG,
   type LeaderboardEntryDoc,
   type MatchPlayerDoc,
   type MatchRoomDoc,
+  type PagoMovilRequestDoc,
   type PhaseSize,
   type PlayMode,
   type TeamId,
@@ -123,6 +129,8 @@ export default function App() {
   const [coinShopOpen, setCoinShopOpen] = useState(false);
   const [modsModalOpen, setModsModalOpen] = useState(false);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntryDoc[]>([]);
+  const [userPagoMovilRequests, setUserPagoMovilRequests] = useState<PagoMovilRequestDoc[]>([]);
+  const [adminPendingPagoMovil, setAdminPendingPagoMovil] = useState<PagoMovilRequestDoc[]>([]);
   const [countdownSeconds, setCountdownSeconds] = useState(0);
   const [goFlash, setGoFlash] = useState(false);
   const [soloGridSlot, setSoloGridSlot] = useState(0);
@@ -216,6 +224,34 @@ export default function App() {
     }
     return subscribeTopLeaderboard(setLeaderboardEntries);
   }, [authReady, authUser]);
+
+  const isAdminValidator = Boolean(
+    authUser?.emailVerified && authUser.email?.toLowerCase() === ADMIN_VALIDATOR_EMAIL
+  );
+
+  // Subscribe to user's PagoMóvil requests (and admin queue if verified admin) while Coin Shop is open
+  useEffect(() => {
+    if (!authReady || !authUser || !coinShopOpen) {
+      setUserPagoMovilRequests([]);
+      setAdminPendingPagoMovil([]);
+      return;
+    }
+    const unsubUser = subscribeUserPagoMovilRequests(
+      authUser.uid,
+      setUserPagoMovilRequests,
+      (errMsg) => setUiError(errMsg)
+    );
+    const unsubAdmin = isAdminValidator
+      ? subscribePendingPagoMovilRequestsForAdmin(
+          setAdminPendingPagoMovil,
+          (errMsg) => setUiError(errMsg)
+        )
+      : undefined;
+    return () => {
+      unsubUser();
+      unsubAdmin?.();
+    };
+  }, [authReady, authUser, coinShopOpen, isAdminValidator]);
 
   // 10-second Pre-Race Countdown timer
   useEffect(() => {
@@ -360,21 +396,72 @@ export default function App() {
     [authUser, activeMatchId, inMenu]
   );
 
-  const handleBuyCoinPack = useCallback(
-    async (packageId: string): Promise<number | null> => {
+  const handleSubmitPagoMovil = useCallback(
+    async (payload: {
+      packageId: string;
+      bcvRate: number;
+      senderPhoneLast4: string;
+      referenceLast6: string;
+      paidBs: number;
+    }): Promise<PagoMovilRequestDoc | null> => {
       if (!authUser) return null;
       setBusy(true);
       setUiError(null);
       try {
-        return await purchasePrototypeCoinPack(authUser.uid, packageId);
+        return await submitPagoMovilRequest({
+          uid: authUser.uid,
+          playerName: profile?.displayName || authUser.displayName || 'Ciclista',
+          ...payload,
+        });
       } catch (err) {
-        setUiError(err instanceof Error ? err.message : 'No se pudo acreditar el paquete.');
+        setUiError(
+          err instanceof Error ? err.message : 'No se pudo enviar la validación PagoMóvil.'
+        );
         return null;
       } finally {
         setBusy(false);
       }
     },
-    [authUser]
+    [authUser, profile?.displayName]
+  );
+
+  const handleApprovePagoMovil = useCallback(
+    async (requestId: string): Promise<number | null> => {
+      if (!authUser || !isAdminValidator) return null;
+      setBusy(true);
+      setUiError(null);
+      try {
+        return await approvePagoMovilRequest(requestId, authUser.uid);
+      } catch (err) {
+        setUiError(
+          err instanceof Error ? err.message : 'No se pudo aprobar el pago.'
+        );
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser, isAdminValidator]
+  );
+
+  const handleRejectPagoMovil = useCallback(
+    async (requestId: string, reason: string): Promise<boolean> => {
+      if (!authUser || !isAdminValidator) return false;
+      setBusy(true);
+      setUiError(null);
+      try {
+        await rejectPagoMovilRequest(requestId, authUser.uid, reason);
+        return true;
+      } catch (err) {
+        setUiError(
+          err instanceof Error ? err.message : 'No se pudo rechazar el pago.'
+        );
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser, isAdminValidator]
   );
 
   const handleSaveCustomName = useCallback(
@@ -936,16 +1023,21 @@ export default function App() {
         onSaveCustomName={handleSaveCustomName}
       />
 
-      {/* Separate Coin Store Modal (Prototype USD Packages) */}
+      {/* Separate Coin Store Modal (PagoMóvil BDV 0102 + BCV Rate + Firebase Validator) */}
       <CoinShopModal
         open={inMenu && coinShopOpen}
         coins={profile?.coins ?? 0}
         isAuthenticated={Boolean(authUser)}
+        isAdmin={isAdminValidator}
+        userRequests={userPagoMovilRequests}
+        adminPendingRequests={adminPendingPagoMovil}
         busy={busy}
         errorMsg={uiError}
         onClose={() => setCoinShopOpen(false)}
         onSignIn={handleSignIn}
-        onBuyPack={handleBuyCoinPack}
+        onSubmitPagoMovil={handleSubmitPagoMovil}
+        onApprovePagoMovil={handleApprovePagoMovil}
+        onRejectPagoMovil={handleRejectPagoMovil}
       />
 
       {/* Responsive Top HUD during active race (hidden once finish menu takes over) */}

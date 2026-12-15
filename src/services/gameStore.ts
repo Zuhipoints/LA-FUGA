@@ -33,9 +33,11 @@ import {
   getPrizeForPlacement,
   INITIAL_USER_COINS,
   MULTIPLAYER_ENTRY_COST,
+  PAGOMOVIL_RECIPIENT,
   type LeaderboardEntryDoc,
   type MatchPlayerDoc,
   type MatchRoomDoc,
+  type PagoMovilRequestDoc,
   type PhaseSize,
   type TeamId,
   type UserProfileDoc,
@@ -126,6 +128,8 @@ function formatAuthError(error: unknown): string {
       return 'La ventana de Google se cerró antes de conectar el correo (auth/popup-closed-by-user). Verifica las ventanas emergentes, cookies de terceros y que este dominio esté autorizado.';
     case 'auth/unauthorized-domain':
       return `Dominio no autorizado en Firebase (${host}). Agrégalo en Firebase Console > Authentication > Settings > Authorized domains.`;
+    case 'auth/admin-restricted-operation':
+      return 'El registro de nuevos usuarios está bloqueado en Firebase (auth/admin-restricted-operation). Activa "Enable create (sign-up)" en Firebase Console > Authentication > Settings > User actions y verifica que Google esté habilitado.';
     case 'auth/operation-not-supported-in-this-environment':
       return 'Este navegador o marco incrustado no permite abrir Google aquí (auth/operation-not-supported-in-this-environment). Abre el enlace compartido directamente en una pestaña nueva.';
     case 'auth/network-request-failed':
@@ -292,31 +296,253 @@ export async function saveUserLoadout(uid: string, loadout: PlayerLoadout): Prom
   }
 }
 
-export async function purchasePrototypeCoinPack(
-  uid: string,
-  packageId: string
-): Promise<number> {
-  const pkg = COIN_SHOP_PACKAGES.find((p) => p.id === packageId);
+function makePagoMovilRequestId(): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `pm_${Date.now()}_${rand}`;
+}
+
+export async function submitPagoMovilRequest(params: {
+  uid: string;
+  playerName: string;
+  packageId: string;
+  bcvRate: number;
+  senderPhoneLast4: string;
+  referenceLast6: string;
+  paidBs: number;
+}): Promise<PagoMovilRequestDoc> {
+  const pkg = COIN_SHOP_PACKAGES.find((p) => p.id === params.packageId);
   if (!pkg) {
     throw new Error('Paquete de monedas no válido.');
   }
-  const path = `users/${uid}`;
-  const ref = doc(db, 'users', uid);
+
+  const cleanPhone4 = params.senderPhoneLast4.replace(/\D/g, '').trim();
+  if (!/^\d{4}$/.test(cleanPhone4)) {
+    throw new Error('Ingresa los últimos 4 dígitos numéricos del teléfono desde donde pagaste.');
+  }
+
+  const cleanRef6 = params.referenceLast6.replace(/\D/g, '').trim();
+  if (!/^\d{6}$/.test(cleanRef6)) {
+    throw new Error('Ingresa los últimos 6 dígitos numéricos de la referencia del PagoMóvil.');
+  }
+
+  if (!Number.isFinite(params.bcvRate) || params.bcvRate < 10 || params.bcvRate > 100000) {
+    throw new Error('La tasa oficial BCV no es válida. Actualiza la tasa e intenta de nuevo.');
+  }
+
+  const expectedBs = Number((pkg.priceUsdValue * params.bcvRate).toFixed(2));
+  const cleanPaidBs = Number(params.paidBs.toFixed(2));
+  const minAcceptedBs = Number((expectedBs * 0.99).toFixed(2));
+
+  if (!Number.isFinite(cleanPaidBs) || cleanPaidBs < minAcceptedBs) {
+    throw new Error(
+      `El monto reportado (${cleanPaidBs.toFixed(2)} Bs.) es menor al monto BCV requerido (${expectedBs.toFixed(2)} Bs.).`
+    );
+  }
+  if (cleanPaidBs > 50000000) {
+    throw new Error('El monto en Bolívares supera el límite permitido.');
+  }
+
+  const reqId = makePagoMovilRequestId();
+  const reqRef = doc(db, 'pagomovil_requests', reqId);
+  const lockRef = doc(db, 'pagomovil_refs', cleanRef6);
+  const cleanName = sanitizeDisplayName(params.playerName);
+  const cleanBcv = Number(params.bcvRate.toFixed(4));
+
+  const docPayload: PagoMovilRequestDoc = {
+    id: reqId,
+    uid: params.uid,
+    playerName: cleanName,
+    packageId: pkg.id,
+    coins: pkg.coins,
+    usdAmount: pkg.priceUsdValue,
+    bcvRate: cleanBcv,
+    expectedBs,
+    paidBs: cleanPaidBs,
+    senderPhoneLast4: cleanPhone4,
+    referenceLast6: cleanRef6,
+    targetBank: PAGOMOVIL_RECIPIENT.bankCode,
+    targetCedula: PAGOMOVIL_RECIPIENT.cedula,
+    targetPhone: PAGOMOVIL_RECIPIENT.phone,
+    status: 'pending',
+    rejectionReason: '',
+    reviewedBy: '',
+  };
 
   try {
     await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) {
-        throw new Error('Perfil no encontrado.');
+      const lockSnap = await tx.get(lockRef);
+      if (lockSnap.exists()) {
+        throw new Error(
+          `La referencia #${cleanRef6} ya fue registrada anteriormente en el validador.`
+        );
       }
-      const data = snap.data() as UserProfileDoc;
-      tx.update(ref, {
-        coins: data.coins + pkg.coins,
-        updatedAt: serverTimestamp(),
+
+      const now = serverTimestamp();
+      tx.set(lockRef, {
+        referenceLast6: cleanRef6,
+        uid: params.uid,
+        requestId: reqId,
+        createdAt: now,
+      });
+
+      tx.set(reqRef, {
+        ...docPayload,
+        createdAt: now,
+        updatedAt: now,
       });
     });
-    return pkg.coins;
+
+    return docPayload;
   } catch (error) {
+    if (error instanceof Error && error.message.includes('referencia')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.CREATE, `pagomovil_requests/${reqId}`);
+  }
+}
+
+export function subscribeUserPagoMovilRequests(
+  uid: string,
+  onData: (requests: PagoMovilRequestDoc[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const path = 'pagomovil_requests';
+  const q = query(collection(db, path), where('uid', '==', uid), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PagoMovilRequestDoc)
+        .sort((a, b) => b.id.localeCompare(a.id));
+      onData(list);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Error cargando tus recargas PagoMóvil.');
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribePendingPagoMovilRequestsForAdmin(
+  onData: (requests: PagoMovilRequestDoc[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const path = 'pagomovil_requests';
+  const q = query(collection(db, path), where('status', '==', 'pending'), limit(40));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PagoMovilRequestDoc)
+        .sort((a, b) => b.id.localeCompare(a.id));
+      onData(list);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Error cargando pagos pendientes.');
+        return;
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function approvePagoMovilRequest(
+  requestId: string,
+  adminUid: string
+): Promise<number> {
+  const reqRef = doc(db, 'pagomovil_requests', requestId);
+  const path = `pagomovil_requests/${requestId}`;
+
+  try {
+    let credited = 0;
+    await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('La solicitud de PagoMóvil ya no existe.');
+      }
+      const req = reqSnap.data() as PagoMovilRequestDoc;
+      if (req.status !== 'pending') {
+        throw new Error('Esta solicitud ya fue procesada.');
+      }
+
+      const userRef = doc(db, 'users', req.uid);
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) {
+        throw new Error('No se encontró la cuenta del jugador.');
+      }
+      const user = userSnap.data() as UserProfileDoc;
+      const now = serverTimestamp();
+
+      tx.update(reqRef, {
+        status: 'approved',
+        rejectionReason: '',
+        reviewedBy: adminUid,
+        updatedAt: now,
+      });
+
+      tx.update(userRef, {
+        coins: user.coins + req.coins,
+        updatedAt: now,
+      });
+
+      credited = req.coins;
+    });
+    return credited;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('solicitud') || error.message.includes('jugador'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rejectPagoMovilRequest(
+  requestId: string,
+  adminUid: string,
+  reason: string
+): Promise<void> {
+  const reqRef = doc(db, 'pagomovil_requests', requestId);
+  const path = `pagomovil_requests/${requestId}`;
+  const cleanReason =
+    reason.trim().slice(0, 160) || 'Pago no localizado o datos incorrectos.';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('La solicitud ya no existe.');
+      }
+      const req = reqSnap.data() as PagoMovilRequestDoc;
+      if (req.status !== 'pending') {
+        throw new Error('Esta solicitud ya fue procesada.');
+      }
+
+      const lockRef = doc(db, 'pagomovil_refs', req.referenceLast6);
+      const lockSnap = await tx.get(lockRef);
+      const now = serverTimestamp();
+
+      tx.update(reqRef, {
+        status: 'rejected',
+        rejectionReason: cleanReason,
+        reviewedBy: adminUid,
+        updatedAt: now,
+      });
+
+      if (lockSnap.exists()) {
+        tx.delete(lockRef);
+      }
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('solicitud')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
