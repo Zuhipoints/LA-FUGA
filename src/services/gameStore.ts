@@ -16,9 +16,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
-  getRedirectResult,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -122,33 +120,25 @@ function formatAuthError(error: unknown): string {
 
   switch (code) {
     case 'auth/popup-blocked':
-      return 'Tu navegador bloqueó la ventana de Google. Activa las ventanas emergentes o abre el juego en una pestaña nueva.';
+      return 'El navegador bloqueó la ventana de Google (auth/popup-blocked). Permite ventanas emergentes en este sitio o abre el enlace en una pestaña nueva.';
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return 'La ventana de Google se cerró antes de completar el inicio de sesión. Si usas otra PC o navegador privado, permite cookies de terceros y ventanas emergentes.';
+      return 'La ventana de Google se cerró antes de conectar el correo (auth/popup-closed-by-user). Verifica las ventanas emergentes, cookies de terceros y que este dominio esté autorizado.';
     case 'auth/unauthorized-domain':
-      return `El dominio (${host}) no está autorizado en Firebase Authentication. Agrégalo en Firebase Console > Authentication > Authorized domains.`;
+      return `Dominio no autorizado en Firebase (${host}). Agrégalo en Firebase Console > Authentication > Settings > Authorized domains.`;
     case 'auth/operation-not-supported-in-this-environment':
-      return 'Este entorno no permite el acceso emergente de Google. Abre el enlace compartido directamente en Chrome o Edge.';
+      return 'Este navegador o marco incrustado no permite abrir Google aquí (auth/operation-not-supported-in-this-environment). Abre el enlace compartido directamente en una pestaña nueva.';
     case 'auth/network-request-failed':
-      return 'No hay conexión con Google para iniciar sesión. Verifica el internet de esta PC.';
+      return 'Sin conexión con Google Auth (auth/network-request-failed). Verifica el internet de esta PC.';
     default:
-      return error instanceof Error
-        ? error.message
-        : 'No se pudo iniciar sesión con Google en esta PC.';
+      if (error instanceof Error) {
+        return code ? `${error.message} (${code})` : error.message;
+      }
+      return 'No se pudo abrir la ventana de Google en esta PC.';
   }
 }
 
-export async function consumeRedirectSignIn(): Promise<User | null> {
-  try {
-    const res = await getRedirectResult(auth);
-    return res?.user ?? null;
-  } catch (error) {
-    throw new Error(formatAuthError(error));
-  }
-}
-
-export async function signInWithGoogle(): Promise<User | null> {
+export async function signInWithGoogle(): Promise<User> {
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     if (cred.user && cred.user.emailVerified === false) {
@@ -156,18 +146,6 @@ export async function signInWithGoogle(): Promise<User | null> {
     }
     return cred.user;
   } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code)
-        : '';
-    const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
-    if (
-      isTopWindow &&
-      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
-    ) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
-    }
     throw new Error(formatAuthError(error));
   }
 }

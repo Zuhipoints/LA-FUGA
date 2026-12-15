@@ -32,7 +32,6 @@ import {
   claimOrReleaseCustomName,
   clearUserActiveMatch,
   computeRandomizedSlotMap,
-  consumeRedirectSignIn,
   createAndJoinMatchRoom,
   ensureUserProfile,
   finishMultiplayerRace,
@@ -155,13 +154,8 @@ export default function App() {
   const startedRaceMatchIdRef = useRef<string | null>(null);
   const raceStartTimestampRef = useRef<number>(Date.now());
 
-  // Auth listener + redirect sign-in completion
+  // Auth listener
   useEffect(() => {
-    void consumeRedirectSignIn().catch((err) => {
-      setUiError(
-        err instanceof Error ? err.message : 'No se pudo completar el acceso con Google.'
-      );
-    });
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);

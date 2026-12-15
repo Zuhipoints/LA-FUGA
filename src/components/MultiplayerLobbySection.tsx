@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Coins, Copy, Hash, LogOut, Users } from 'lucide-react';
+import { Check, CheckCircle2, Coins, Copy, ExternalLink, Hash, LogOut, Users } from 'lucide-react';
 import {
   MULTIPLAYER_ENTRY_COST,
   PHASE_OPTIONS,
@@ -63,6 +63,9 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
   const [copiedCode, setCopiedCode] = useState(false);
 
   if (!isAuthenticated) {
+    const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+    const directUrl = typeof window !== 'undefined' ? window.location.href : '';
+
     return (
       <div className="space-y-3 bg-slate-900/80 border border-white/10 rounded-xl p-4 text-center">
         <Users className="w-6 h-6 text-amber-400 mx-auto" />
@@ -72,11 +75,11 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
             Conecta tu cuenta de Google para guardar tus monedas de oro, desbloqueos de tienda y competir en salas de 3, 6, 9 o 12 jugadores.
           </p>
           <p className="text-[11px] text-amber-300/90 leading-relaxed">
-            Cada jugador en otra PC debe entrar con el enlace público compartido y su propia cuenta de Google.
+            Cada jugador en otra PC debe entrar con el enlace público compartido y permitir la ventana emergente de Google.
           </p>
         </div>
         {errorMsg && (
-          <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 rounded-lg px-3 py-2 text-left">
+          <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 rounded-lg px-3 py-2 text-left break-words">
             {errorMsg}
           </div>
         )}
@@ -86,8 +89,19 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
           disabled={busy}
           className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-colors"
         >
-          {busy ? 'Conectando...' : 'Entrar con Google'}
+          {busy ? 'Abriendo Google...' : 'Entrar con Google'}
         </button>
+        {(inIframe || Boolean(errorMsg)) && directUrl && (
+          <a
+            href={directUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-2 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/15 font-semibold text-[11px] rounded-xl transition-colors flex items-center justify-center gap-1.5"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
+            Si no abre Google, abrir en pestaña directa
+          </a>
+        )}
       </div>
     );
   }
