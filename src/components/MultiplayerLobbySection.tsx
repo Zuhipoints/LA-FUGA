@@ -1,5 +1,5 @@
-import React from 'react';
-import { CheckCircle2, Coins, LogOut, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, CheckCircle2, Coins, Copy, Hash, LogOut, Users } from 'lucide-react';
 import {
   MULTIPLAYER_ENTRY_COST,
   PHASE_OPTIONS,
@@ -26,9 +26,16 @@ interface MultiplayerLobbySectionProps {
   onSelectTeam: (team: TeamId) => void;
   onCreateRoom: () => void;
   onJoinRoom: (room: MatchRoomDoc) => void;
+  onJoinByCode: (codeOrId: string) => void;
   onSwitchLobbyTeam: (team: TeamId) => void;
   onPayAndReady: () => void;
   onLeaveRoom: () => void;
+}
+
+function getRoomCode(roomId: string): string {
+  const parts = roomId.split('_');
+  const tail = parts[parts.length - 1] || roomId;
+  return tail.toUpperCase();
 }
 
 export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = ({
@@ -47,20 +54,32 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
   onSelectTeam,
   onCreateRoom,
   onJoinRoom,
+  onJoinByCode,
   onSwitchLobbyTeam,
   onPayAndReady,
   onLeaveRoom,
 }) => {
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
+
   if (!isAuthenticated) {
     return (
       <div className="space-y-3 bg-slate-900/80 border border-white/10 rounded-xl p-4 text-center">
         <Users className="w-6 h-6 text-amber-400 mx-auto" />
         <div className="space-y-1">
           <div className="text-sm font-semibold text-white">Inicia sesión para Multijugador</div>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-400 leading-relaxed">
             Conecta tu cuenta de Google para guardar tus monedas de oro, desbloqueos de tienda y competir en salas de 3, 6, 9 o 12 jugadores.
           </p>
+          <p className="text-[11px] text-amber-300/90 leading-relaxed">
+            Cada jugador en otra PC debe entrar con el enlace público compartido y su propia cuenta de Google.
+          </p>
         </div>
+        {errorMsg && (
+          <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 rounded-lg px-3 py-2 text-left">
+            {errorMsg}
+          </div>
+        )}
         <button
           type="button"
           onClick={onSignIn}
@@ -79,18 +98,29 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
     const phaseInfo = PHASE_OPTIONS.find((p) => p.size === activeMatch.phaseSize) ?? PHASE_OPTIONS[0];
     const readyCount = matchPlayers.filter((p) => p.ready).length;
     const allSlotsFilled = matchPlayers.length >= activeMatch.phaseSize;
+    const roomCode = getRoomCode(activeMatch.id);
+
+    const handleCopyCode = () => {
+      try {
+        void navigator.clipboard?.writeText(roomCode);
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 1800);
+      } catch {
+        // Ignore clipboard errors in restricted browsers
+      }
+    };
 
     return (
       <div className="space-y-3">
         <div className="bg-slate-900 border border-amber-400/35 rounded-xl p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <div className="text-xs font-bold text-amber-400">
                 Sala · {phaseInfo.label}
               </div>
               <div className="text-[11px] text-slate-300 truncate">{activeMatch.cityName}</div>
             </div>
-            <div className="text-right tabular-nums">
+            <div className="text-right tabular-nums shrink-0">
               <div className="text-xs font-bold text-white">
                 {matchPlayers.length} / {activeMatch.phaseSize} jugadores
               </div>
@@ -98,6 +128,29 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
                 {readyCount} / {activeMatch.phaseSize} listos
               </div>
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+            <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
+              <Hash className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Código de sala:</span>
+              <strong className="font-mono text-amber-300 tracking-wider">{roomCode}</strong>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200 flex items-center gap-1 transition-colors"
+            >
+              {copiedCode ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" /> Copiado
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3 text-slate-300" /> Copiar
+                </>
+              )}
+            </button>
           </div>
 
           <div className="text-[11px] text-slate-400 border-t border-white/10 pt-1.5">
@@ -185,7 +238,7 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
         <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-400/25 rounded-lg px-2.5 py-1.5">
           {allSlotsFilled
             ? 'Sala completa. La carrera iniciará automáticamente cuando todos estén listos.'
-            : `Esperando ${activeMatch.phaseSize - matchPlayers.length} jugador(es) más. Modificar bici bloqueado dentro de la partida.`}
+            : `Esperando ${activeMatch.phaseSize - matchPlayers.length} jugador(es) más con código ${roomCode}. Modificar bici bloqueado dentro de la partida.`}
         </div>
 
         <div className="flex items-center gap-2">
@@ -222,7 +275,12 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
 
   // Phase & Team selection + Join/Create room
   const activePhase = PHASE_OPTIONS.find((p) => p.size === selectedPhase) ?? PHASE_OPTIONS[0];
-  const filteredRooms = waitingRooms.filter((r) => r.phaseSize === selectedPhase);
+  const sortedRooms = [...waitingRooms].sort((a, b) => {
+    const aMatchesPhase = a.phaseSize === selectedPhase ? 0 : 1;
+    const bMatchesPhase = b.phaseSize === selectedPhase ? 0 : 1;
+    if (aMatchesPhase !== bMatchesPhase) return aMatchesPhase - bMatchesPhase;
+    return b.id.localeCompare(a.id);
+  });
 
   return (
     <div className="space-y-3">
@@ -304,38 +362,74 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
           : `Crear Sala · Fase ${selectedPhase} Jugadores`}
       </button>
 
-      {/* Open waiting rooms */}
+      {/* Join by room code */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onJoinByCode(roomCodeInput);
+        }}
+        className="flex items-center gap-1.5"
+      >
+        <input
+          type="text"
+          value={roomCodeInput}
+          onChange={(e) => setRoomCodeInput(e.target.value)}
+          placeholder="Código de sala (ej. 4K9A2B)"
+          className="flex-1 min-w-0 bg-slate-900 border border-white/15 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none uppercase font-mono"
+        />
+        <button
+          type="submit"
+          disabled={busy || !roomCodeInput.trim()}
+          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 border border-white/15 font-semibold text-xs rounded-lg shrink-0 transition-colors"
+        >
+          Entrar
+        </button>
+      </form>
+
+      {/* Open waiting rooms across all phases */}
       <div className="space-y-1.5">
-        <div className="text-[11px] text-slate-400">
-          Salas abiertas (Fase {selectedPhase})
+        <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <span>Salas abiertas en línea ({sortedRooms.length})</span>
+          <span className="text-slate-500">Todas las fases</span>
         </div>
-        {filteredRooms.length === 0 ? (
+        {sortedRooms.length === 0 ? (
           <div className="text-xs text-slate-500 bg-slate-900/60 border border-white/10 rounded-lg px-3 py-2.5 text-center">
-            No hay salas en espera de {selectedPhase} jugadores. Crea una para comenzar.
+            No hay salas en espera activas ahora mismo. Crea una sala y comparte el código con los demás jugadores.
           </div>
         ) : (
-          <div className="space-y-2">
-            {filteredRooms.map((room) => (
-              <div
-                key={room.id}
-                className="flex items-center justify-between gap-2 bg-slate-900 border border-white/10 rounded-lg px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white truncate">{room.cityName}</div>
-                  <div className="text-[11px] text-slate-400 tabular-nums">
-                    {room.playerCount} / {room.phaseSize} · Listos: {room.readyCount}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={busy || room.playerCount >= room.phaseSize}
-                  onClick={() => onJoinRoom(room)}
-                  className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-lg shrink-0"
+          <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
+            {sortedRooms.map((room) => {
+              const code = getRoomCode(room.id);
+              const isFull = room.playerCount >= room.phaseSize;
+              return (
+                <div
+                  key={room.id}
+                  className="flex items-center justify-between gap-2 bg-slate-900 border border-white/10 rounded-lg px-3 py-2"
                 >
-                  Unirse
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 shrink-0">
+                        {room.phaseSize} Jug.
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-slate-200 truncate">
+                        #{code}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                      {room.playerCount} / {room.phaseSize} jugadores · Listos: {room.readyCount}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || isFull}
+                    onClick={() => onJoinRoom(room)}
+                    className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-lg shrink-0"
+                  >
+                    {isFull ? 'Llena' : 'Unirse'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

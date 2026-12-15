@@ -15,7 +15,13 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   auth,
   db,
@@ -107,9 +113,63 @@ export function computeRandomizedSlotMap(
   return map;
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+function formatAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'este dominio';
+
+  switch (code) {
+    case 'auth/popup-blocked':
+      return 'Tu navegador bloqueó la ventana de Google. Activa las ventanas emergentes o abre el juego en una pestaña nueva.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'La ventana de Google se cerró antes de completar el inicio de sesión. Si usas otra PC o navegador privado, permite cookies de terceros y ventanas emergentes.';
+    case 'auth/unauthorized-domain':
+      return `El dominio (${host}) no está autorizado en Firebase Authentication. Agrégalo en Firebase Console > Authentication > Authorized domains.`;
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Este entorno no permite el acceso emergente de Google. Abre el enlace compartido directamente en Chrome o Edge.';
+    case 'auth/network-request-failed':
+      return 'No hay conexión con Google para iniciar sesión. Verifica el internet de esta PC.';
+    default:
+      return error instanceof Error
+        ? error.message
+        : 'No se pudo iniciar sesión con Google en esta PC.';
+  }
+}
+
+export async function consumeRedirectSignIn(): Promise<User | null> {
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user ?? null;
+  } catch (error) {
+    throw new Error(formatAuthError(error));
+  }
+}
+
+export async function signInWithGoogle(): Promise<User | null> {
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    if (cred.user && cred.user.emailVerified === false) {
+      throw new Error('Tu cuenta debe tener el correo verificado para jugar multijugador.');
+    }
+    return cred.user;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+    if (
+      isTopWindow &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw new Error(formatAuthError(error));
+  }
 }
 
 export async function signOutUser(): Promise<void> {
@@ -156,7 +216,8 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
 
 export function subscribeToUserProfile(
   uid: string,
-  onData: (profile: UserProfileDoc | null) => void
+  onData: (profile: UserProfileDoc | null) => void,
+  onError?: (message: string) => void
 ): Unsubscribe {
   const path = `users/${uid}`;
   return onSnapshot(
@@ -165,6 +226,10 @@ export function subscribeToUserProfile(
       onData(snap.exists() ? (snap.data() as UserProfileDoc) : null);
     },
     (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Error sincronizando tu perfil.');
+        return;
+      }
       handleFirestoreError(error, OperationType.GET, path);
     }
   );
@@ -477,26 +542,42 @@ export async function listWaitingMatches(): Promise<MatchRoomDoc[]> {
     const q = query(
       collection(db, path),
       where('status', '==', 'waiting'),
-      limit(20)
+      limit(40)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as MatchRoomDoc);
+    return snap.docs
+      .map((d) => d.data() as MatchRoomDoc)
+      .filter((r) => r.playerCount > 0)
+      .sort((a, b) => b.id.localeCompare(a.id));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export function subscribeWaitingMatches(
-  onData: (rooms: MatchRoomDoc[]) => void
+  onData: (rooms: MatchRoomDoc[]) => void,
+  onError?: (message: string) => void
 ): Unsubscribe {
   const path = 'matches';
-  const q = query(collection(db, path), where('status', '==', 'waiting'), limit(20));
+  const q = query(collection(db, path), where('status', '==', 'waiting'), limit(40));
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as MatchRoomDoc));
+      const list = snap.docs
+        .map((d) => d.data() as MatchRoomDoc)
+        .filter((r) => r.playerCount > 0)
+        .sort((a, b) => b.id.localeCompare(a.id));
+      onData(list);
     },
     (error) => {
+      if (onError) {
+        onError(
+          error instanceof Error
+            ? `No se pudieron cargar las salas abiertas: ${error.message}`
+            : 'No se pudieron cargar las salas abiertas.'
+        );
+        return;
+      }
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -552,13 +633,14 @@ export async function joinMatchRoom(
   loadout: PlayerLoadout,
   team: TeamId,
   city: CityWorldData
-): Promise<void> {
+): Promise<{ alreadyMember: boolean }> {
   const matchRef = doc(db, 'matches', matchId);
   const playerRef = doc(db, 'matches', matchId, 'players', uid);
   const userRef = doc(db, 'users', uid);
   const path = `matches/${matchId}/players/${uid}`;
 
   try {
+    let alreadyMember = false;
     await runTransaction(db, async (tx) => {
       const matchSnap = await tx.get(matchRef);
       if (!matchSnap.exists()) {
@@ -566,11 +648,12 @@ export async function joinMatchRoom(
       }
       const match = matchSnap.data() as MatchRoomDoc;
       if (match.status !== 'waiting') {
-        throw new Error('Esta carrera ya comenzó.');
+        throw new Error('Esta carrera ya comenzó o finalizó.');
       }
 
       const playerSnap = await tx.get(playerRef);
       if (playerSnap.exists()) {
+        alreadyMember = true;
         tx.update(userRef, {
           activeMatchId: matchId,
           updatedAt: serverTimestamp(),
@@ -620,6 +703,7 @@ export async function joinMatchRoom(
         updatedAt: now,
       });
     });
+    return { alreadyMember };
   } catch (error) {
     if (
       error instanceof Error &&
@@ -629,6 +713,40 @@ export async function joinMatchRoom(
     }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function joinMatchByCodeOrId(
+  codeOrId: string,
+  uid: string,
+  displayName: string,
+  loadout: PlayerLoadout,
+  team: TeamId,
+  city: CityWorldData
+): Promise<{ matchId: string; alreadyMember: boolean }> {
+  const cleaned = codeOrId.trim();
+  const needle = cleaned.replace(/^#/, '').toLowerCase();
+  if (!needle) {
+    throw new Error('Ingresa el código de la sala para unirte.');
+  }
+
+  let targetMatchId = '';
+  if (needle.startsWith('sala_') && needle.length > 10) {
+    targetMatchId = cleaned;
+  } else {
+    const rooms = await listWaitingMatches();
+    const matched = rooms.find(
+      (r) =>
+        r.id.toLowerCase() === needle ||
+        r.id.toLowerCase().endsWith(needle)
+    );
+    if (!matched) {
+      throw new Error('No se encontró ninguna sala en espera con ese código.');
+    }
+    targetMatchId = matched.id;
+  }
+
+  const res = await joinMatchRoom(targetMatchId, uid, displayName, loadout, team, city);
+  return { matchId: targetMatchId, alreadyMember: res.alreadyMember };
 }
 
 export async function selectTeamInLobby(
@@ -738,32 +856,66 @@ export async function leaveWaitingRoom(matchId: string, uid: string): Promise<vo
         tx.get(playerRef),
         tx.get(userRef),
       ]);
-      if (!matchSnap.exists() || !playerSnap.exists() || !userSnap.exists()) return;
+      const now = serverTimestamp();
+
+      if (!matchSnap.exists() || !playerSnap.exists()) {
+        if (userSnap.exists()) {
+          tx.update(userRef, {
+            activeMatchId: '',
+            updatedAt: now,
+          });
+        }
+        return;
+      }
+
       const match = matchSnap.data() as MatchRoomDoc;
       const player = playerSnap.data() as MatchPlayerDoc;
-      const user = userSnap.data() as UserProfileDoc;
 
-      if (match.status !== 'waiting') return;
+      if (match.status !== 'waiting') {
+        if (userSnap.exists()) {
+          tx.update(userRef, {
+            activeMatchId: '',
+            updatedAt: now,
+          });
+        }
+        return;
+      }
 
-      const now = serverTimestamp();
+      const nextPlayerCount = Math.max(0, match.playerCount - 1);
+      const nextReadyCount = player.ready
+        ? Math.max(0, match.readyCount - 1)
+        : match.readyCount;
+
       tx.delete(playerRef);
-      tx.update(matchRef, {
-        playerCount: Math.max(0, match.playerCount - 1),
-        readyCount: player.ready ? Math.max(0, match.readyCount - 1) : match.readyCount,
-        updatedAt: now,
-      });
-
-      if (player.entryPaid) {
-        tx.update(userRef, {
-          coins: user.coins + MULTIPLAYER_ENTRY_COST,
-          activeMatchId: '',
+      if (nextPlayerCount === 0) {
+        tx.update(matchRef, {
+          playerCount: 0,
+          readyCount: 0,
+          status: 'finished',
           updatedAt: now,
         });
       } else {
-        tx.update(userRef, {
-          activeMatchId: '',
+        tx.update(matchRef, {
+          playerCount: nextPlayerCount,
+          readyCount: nextReadyCount,
           updatedAt: now,
         });
+      }
+
+      if (userSnap.exists()) {
+        const user = userSnap.data() as UserProfileDoc;
+        if (player.entryPaid) {
+          tx.update(userRef, {
+            coins: user.coins + MULTIPLAYER_ENTRY_COST,
+            activeMatchId: '',
+            updatedAt: now,
+          });
+        } else {
+          tx.update(userRef, {
+            activeMatchId: '',
+            updatedAt: now,
+          });
+        }
       }
     });
   } catch (error) {
@@ -774,7 +926,8 @@ export async function leaveWaitingRoom(matchId: string, uid: string): Promise<vo
 export function subscribeMatchRoom(
   matchId: string,
   onMatch: (match: MatchRoomDoc | null) => void,
-  onPlayers: (players: MatchPlayerDoc[]) => void
+  onPlayers: (players: MatchPlayerDoc[]) => void,
+  onError?: (message: string) => void
 ): Unsubscribe {
   const unsubMatch = onSnapshot(
     doc(db, 'matches', matchId),
@@ -782,6 +935,10 @@ export function subscribeMatchRoom(
       onMatch(snap.exists() ? (snap.data() as MatchRoomDoc) : null);
     },
     (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Error sincronizando la sala.');
+        return;
+      }
       handleFirestoreError(error, OperationType.GET, `matches/${matchId}`);
     }
   );
@@ -801,6 +958,10 @@ export function subscribeMatchRoom(
       onPlayers(list);
     },
     (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Error sincronizando jugadores.');
+        return;
+      }
       handleFirestoreError(error, OperationType.LIST, `matches/${matchId}/players`);
     }
   );

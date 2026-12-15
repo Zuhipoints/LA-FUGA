@@ -59,6 +59,7 @@ interface MainMenuOverlayProps {
   onSelectTeam: (team: TeamId) => void;
   onCreateRoom: () => void;
   onJoinRoom: (room: MatchRoomDoc) => void;
+  onJoinByCode: (codeOrId: string) => void;
   onSwitchLobbyTeam: (team: TeamId) => void;
   onPayAndReady: () => void;
   onLeaveRoom: () => void;
@@ -101,6 +102,7 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
   onSelectTeam,
   onCreateRoom,
   onJoinRoom,
+  onJoinByCode,
   onSwitchLobbyTeam,
   onPayAndReady,
   onLeaveRoom,
@@ -369,6 +371,7 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                     onSelectTeam={onSelectTeam}
                     onCreateRoom={onCreateRoom}
                     onJoinRoom={onJoinRoom}
+                    onJoinByCode={onJoinByCode}
                     onSwitchLobbyTeam={onSwitchLobbyTeam}
                     onPayAndReady={onPayAndReady}
                     onLeaveRoom={onLeaveRoom}

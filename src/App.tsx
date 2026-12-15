@@ -32,9 +32,11 @@ import {
   claimOrReleaseCustomName,
   clearUserActiveMatch,
   computeRandomizedSlotMap,
+  consumeRedirectSignIn,
   createAndJoinMatchRoom,
   ensureUserProfile,
   finishMultiplayerRace,
+  joinMatchByCodeOrId,
   joinMatchRoom,
   leaveWaitingRoom,
   payEntryAndMarkReady,
@@ -153,8 +155,13 @@ export default function App() {
   const startedRaceMatchIdRef = useRef<string | null>(null);
   const raceStartTimestampRef = useRef<number>(Date.now());
 
-  // Auth listener
+  // Auth listener + redirect sign-in completion
   useEffect(() => {
+    void consumeRedirectSignIn().catch((err) => {
+      setUiError(
+        err instanceof Error ? err.message : 'No se pudo completar el acceso con Google.'
+      );
+    });
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
@@ -184,12 +191,16 @@ export default function App() {
           setActiveMatchId(initial.activeMatchId);
           setPlayMode('multiplayer');
         }
-        unsubProfile = subscribeToUserProfile(authUser.uid, (next) => {
-          if (next) {
-            setProfile(next);
-            setEquippedLoadout(next.loadout);
-          }
-        });
+        unsubProfile = subscribeToUserProfile(
+          authUser.uid,
+          (next) => {
+            if (next) {
+              setProfile(next);
+              setEquippedLoadout(next.loadout);
+            }
+          },
+          (errMsg) => setUiError(errMsg)
+        );
       })
       .catch((err) => {
         if (!cancelled) {
@@ -242,10 +253,10 @@ export default function App() {
       setWaitingRooms([]);
       return;
     }
-    return subscribeWaitingMatches(setWaitingRooms);
+    return subscribeWaitingMatches(setWaitingRooms, (errMsg) => setUiError(errMsg));
   }, [authReady, authUser, inMenu, playMode, activeMatchId]);
 
-  // Subscribe to current match room & players
+  // Subscribe to current match room & players (with stale-room auto-recovery)
   useEffect(() => {
     if (!authReady || !authUser || !activeMatchId) {
       setActiveMatch(null);
@@ -256,31 +267,64 @@ export default function App() {
     return subscribeMatchRoom(
       activeMatchId,
       (room) => {
-        if (!room) {
+        if (!room || (inMenu && room.status === 'finished')) {
           setActiveMatch(null);
           setActiveMatchId(null);
+          setMatchPlayers([]);
           startedRaceMatchIdRef.current = null;
           void clearUserActiveMatch(authUser.uid);
           return;
         }
         setActiveMatch(room);
-        if (room.status === 'racing' && startedRaceMatchIdRef.current !== room.id) {
-          startedRaceMatchIdRef.current = room.id;
-          finishHandledRef.current = false;
-          raceStartTimestampRef.current = Date.now();
-          setRaceCompleted(false);
-          setMultiplayerOutcome(null);
-          setConfirmAbandon(false);
-          setGoFlash(false);
-          setCountdownSeconds(10);
-          setInMenu(false);
-        }
       },
       (players) => {
         setMatchPlayers(players);
+      },
+      (errMsg) => {
+        setUiError(errMsg);
+        setActiveMatch(null);
+        setActiveMatchId(null);
+        setMatchPlayers([]);
+        startedRaceMatchIdRef.current = null;
+        void clearUserActiveMatch(authUser.uid);
       }
     );
-  }, [authReady, authUser, activeMatchId]);
+  }, [authReady, authUser, activeMatchId, inMenu]);
+
+  // Transition into active multiplayer race ONLY once local player membership is verified
+  useEffect(() => {
+    if (!authReady || !authUser || !activeMatch || !inMenu) return;
+    if (activeMatch.status === 'finished') {
+      setActiveMatch(null);
+      setActiveMatchId(null);
+      setMatchPlayers([]);
+      startedRaceMatchIdRef.current = null;
+      void clearUserActiveMatch(authUser.uid);
+      return;
+    }
+    if (activeMatch.status === 'racing' && matchPlayers.length > 0) {
+      const me = matchPlayers.find((p) => p.uid === authUser.uid);
+      if (!me || me.abandoned || me.finished) {
+        setActiveMatch(null);
+        setActiveMatchId(null);
+        setMatchPlayers([]);
+        startedRaceMatchIdRef.current = null;
+        void clearUserActiveMatch(authUser.uid);
+        return;
+      }
+      if (startedRaceMatchIdRef.current !== activeMatch.id) {
+        startedRaceMatchIdRef.current = activeMatch.id;
+        finishHandledRef.current = false;
+        raceStartTimestampRef.current = Date.now();
+        setRaceCompleted(false);
+        setMultiplayerOutcome(null);
+        setConfirmAbandon(false);
+        setGoFlash(false);
+        setCountdownSeconds(10);
+        setInMenu(false);
+      }
+    }
+  }, [authReady, authUser, activeMatch, matchPlayers, inMenu]);
 
   const handleEquipLoadout = useCallback(
     (next: PlayerLoadout) => {
@@ -411,7 +455,7 @@ export default function App() {
       setBusy(true);
       setUiError(null);
       try {
-        await joinMatchRoom(
+        const res = await joinMatchRoom(
           room.id,
           authUser.uid,
           profile.displayName,
@@ -420,8 +464,42 @@ export default function App() {
           city
         );
         setActiveMatchId(room.id);
+        if (res.alreadyMember) {
+          setUiError(
+            'Reconectado con tu misma cuenta de Google. Para jugar con otro corredor desde otra PC, debe iniciar sesión con una cuenta de Google diferente.'
+          );
+        }
       } catch (err) {
         setUiError(err instanceof Error ? err.message : 'No se pudo unir a la sala.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authUser, profile, city, equippedLoadout, selectedTeam]
+  );
+
+  const handleJoinByCode = useCallback(
+    async (codeOrId: string) => {
+      if (!authUser || !profile) return;
+      setBusy(true);
+      setUiError(null);
+      try {
+        const res = await joinMatchByCodeOrId(
+          codeOrId,
+          authUser.uid,
+          profile.displayName,
+          equippedLoadout,
+          selectedTeam,
+          city
+        );
+        setActiveMatchId(res.matchId);
+        if (res.alreadyMember) {
+          setUiError(
+            'Reconectado con tu misma cuenta de Google. Para probar con otro jugador en otra PC, inicia sesión con una cuenta distinta.'
+          );
+        }
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo unir con ese código.');
       } finally {
         setBusy(false);
       }
@@ -826,6 +904,7 @@ export default function App() {
           onSelectTeam={setSelectedTeam}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
+          onJoinByCode={handleJoinByCode}
           onSwitchLobbyTeam={handleSwitchLobbyTeam}
           onPayAndReady={handlePayAndReady}
           onLeaveRoom={handleLeaveWaitingRoom}

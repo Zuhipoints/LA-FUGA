@@ -364,7 +364,7 @@ service cloud.firestore {
     // --- Collection: /matches/{matchId} ---
     match /matches/{matchId} {
       allow get: if isVerifiedUser() && isValidId(matchId);
-      allow list: if isVerifiedUser() && resource.data.status in ['waiting', 'racing', 'finished'];
+      allow list: if isVerifiedUser() && resource.data.status == 'waiting';
 
       allow create: if isVerifiedUser() &&
         isValidId(matchId) &&
@@ -399,11 +399,14 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action 1: Update waiting room counts (join / leave / ready)
+          // Action 1: Update waiting room counts (join / leave / ready) or close emptied waiting room
           (
             existing().status == 'waiting' &&
-            incoming().status == 'waiting' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'readyCount', 'updatedAt'])
+            (
+              incoming().status == 'waiting' ||
+              (incoming().status == 'finished' && incoming().playerCount == 0 && incoming().readyCount == 0)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'readyCount', 'status', 'updatedAt'])
           ) ||
           // Action 2: Start race ONLY when all phaseSize players are present and ready
           (
