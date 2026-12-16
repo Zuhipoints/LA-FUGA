@@ -55,6 +55,19 @@ export interface CheckpointNode {
   label: string;
 }
 
+export type TerrainHazardKind = 'water' | 'stones';
+
+export interface TerrainHazardZone {
+  id: string;
+  kind: TerrainHazardKind;
+  x: number;
+  z: number;
+  heading: number;
+  length: number;
+  width: number;
+  label?: string;
+}
+
 export interface CityWorldData {
   id: string;
   name: string;
@@ -76,6 +89,8 @@ export interface CityWorldData {
   checkpoints: CheckpointNode[];
   /** Optional continuous GPX/circuit polyline for minimap & elevation profile */
   circuitPath?: Point2D[];
+  /** Water puddles & stone paths along circuit */
+  hazards?: TerrainHazardZone[];
   biome: 'coastal' | 'mountain' | 'urban' | 'historic';
 }
 
@@ -119,6 +134,7 @@ export interface BikeTelemetry {
   bonusTimer: number;
   spin360Timer: number;
   isAirborne: boolean;
+  activeHazard: TerrainHazardKind | null;
   practiceBot?: {
     name: string;
     checkpointIndex: number;

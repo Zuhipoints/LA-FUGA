@@ -19,7 +19,11 @@
         },
         "paintId": {
           "type": "string",
-          "enum": ["amber", "crimson", "carbon", "cobalt", "emerald", "titanium"],
+          "enum": [
+            "amber", "crimson", "carbon", "cobalt", "emerald", "titanium",
+            "streak-celeste", "streak-lila", "streak-rosado",
+            "streak-purpura", "streak-fucsia", "streak-azul-blanco", "streak-negro-dorado"
+          ],
           "maxLength": 32,
           "pattern": "^[a-zA-Z0-9_-]+$"
         },
@@ -123,7 +127,7 @@
         },
         "streakCount": {
           "type": "integer",
-          "description": "Día actual acumulado en la racha diaria de 24 horas (0 a 7)"
+          "description": "Día actual acumulado en la racha diaria de 24 horas (0 a 15)"
         },
         "lastStreakClaimAt": {
           "type": "string",

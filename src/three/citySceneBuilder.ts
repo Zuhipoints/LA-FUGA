@@ -1377,6 +1377,276 @@ function buildStartAndFinishGates(city: CityWorldData): THREE.Group[] {
   return gates;
 }
 
+function createWaterPuddleTexture(anisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Soft outer mud-soaked perimeter fading cleanly into trail dirt
+  const mudGrad = ctx.createRadialGradient(128, 128, 36, 128, 128, 124);
+  mudGrad.addColorStop(0, 'rgba(20, 78, 99, 0.94)');
+  mudGrad.addColorStop(0.55, 'rgba(30, 102, 128, 0.86)');
+  mudGrad.addColorStop(0.78, 'rgba(54, 44, 34, 0.72)');
+  mudGrad.addColorStop(0.92, 'rgba(72, 54, 38, 0.36)');
+  mudGrad.addColorStop(1, 'rgba(72, 54, 38, 0)');
+  ctx.fillStyle = mudGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Organic puddle lobes + subtle sky sheen & ripple rings
+  ctx.fillStyle = 'rgba(56, 152, 189, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(116, 120, 62, 46, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.36)';
+  ctx.lineWidth = 2.2;
+  for (const r of [24, 42, 62]) {
+    ctx.beginPath();
+    ctx.ellipse(128, 128, r, r * 0.78, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, anisotropy);
+  return tex;
+}
+
+function createStonePathTexture(anisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Tapered gravel & cobble bed so edges blend smoothly into dirt trail
+  const bedGrad = ctx.createLinearGradient(0, 0, 256, 0);
+  bedGrad.addColorStop(0, 'rgba(84, 78, 72, 0)');
+  bedGrad.addColorStop(0.14, 'rgba(92, 85, 78, 0.88)');
+  bedGrad.addColorStop(0.5, 'rgba(104, 96, 88, 0.94)');
+  bedGrad.addColorStop(0.86, 'rgba(92, 85, 78, 0.88)');
+  bedGrad.addColorStop(1, 'rgba(84, 78, 72, 0)');
+  ctx.fillStyle = bedGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Painted cobble patches
+  for (let i = 0; i < 190; i++) {
+    const px = 22 + ((i * 73) % 212);
+    const py = 6 + ((i * 137) % 244);
+    const rx = 5 + (i % 7);
+    const ry = 4 + ((i * 3) % 6);
+    const shade = 110 + ((i * 29) % 58);
+    ctx.fillStyle = `rgba(${shade}, ${shade - 6}, ${shade - 12}, 0.75)`;
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx, ry, (i % 6) * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Soft fade at start/end ends (Y axis)
+  ctx.globalCompositeOperation = 'destination-in';
+  const endFade = ctx.createLinearGradient(0, 0, 0, 256);
+  endFade.addColorStop(0, 'rgba(255,255,255,0)');
+  endFade.addColorStop(0.1, 'rgba(255,255,255,1)');
+  endFade.addColorStop(0.9, 'rgba(255,255,255,1)');
+  endFade.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = endFade;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, anisotropy);
+  return tex;
+}
+
+function buildConformedStripGeometry(
+  city: CityWorldData,
+  cx: number,
+  cz: number,
+  heading: number,
+  length: number,
+  width: number,
+  yOffset: number,
+  segL = 12,
+  segW = 6
+): THREE.BufferGeometry {
+  const fx = -Math.sin(heading);
+  const fz = -Math.cos(heading);
+  const rx = Math.cos(heading);
+  const rz = -Math.sin(heading);
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let il = 0; il <= segL; il++) {
+    const u = il / segL;
+    const lon = (u - 0.5) * length;
+    for (let iw = 0; iw <= segW; iw++) {
+      const v = iw / segW;
+      const lat = (v - 0.5) * width;
+      const wx = cx + fx * lon + rx * lat;
+      const wz = cz + fz * lon + rz * lat;
+      const wy = sampleRideSurfaceHeight(city.elevation, city.roads, wx, wz) + yOffset;
+      positions.push(wx, wy, wz);
+      uvs.push(v, u);
+    }
+  }
+
+  const stride = segW + 1;
+  for (let il = 0; il < segL; il++) {
+    for (let iw = 0; iw < segW; iw++) {
+      const a = il * stride + iw;
+      const b = (il + 1) * stride + iw;
+      const c = il * stride + (iw + 1);
+      const d = (il + 1) * stride + (iw + 1);
+      indices.push(a, c, b, c, d, b);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildTerrainHazards(
+  city: CityWorldData,
+  anisotropy: number
+): { objects: THREE.Object3D[]; textures: THREE.Texture[] } {
+  const objects: THREE.Object3D[] = [];
+  const textures: THREE.Texture[] = [];
+  const hazards = city.hazards ?? [];
+  if (hazards.length === 0) return { objects, textures };
+
+  const waterTex = createWaterPuddleTexture(anisotropy);
+  const stoneBedTex = createStonePathTexture(anisotropy);
+  textures.push(waterTex, stoneBedTex);
+
+  const waterMat = new THREE.MeshStandardMaterial({
+    map: waterTex,
+    transparent: true,
+    roughness: 0.08,
+    metalness: 0.42,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -7,
+    polygonOffsetUnits: -7,
+    side: THREE.DoubleSide,
+  });
+
+  const stoneBedMat = new THREE.MeshStandardMaterial({
+    map: stoneBedTex,
+    transparent: true,
+    roughness: 0.94,
+    metalness: 0.04,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+    side: THREE.DoubleSide,
+  });
+
+  const stoneInstMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.06,
+  });
+  const baseStoneGeo = new THREE.DodecahedronGeometry(0.17, 0);
+  const dummy = new THREE.Object3D();
+  const stoneColor = new THREE.Color();
+
+  const stoneZones = hazards.filter((h) => h.kind === 'stones');
+  const stonesPerZone = 62;
+  let stoneInst: THREE.InstancedMesh | null = null;
+  let stoneIdx = 0;
+  if (stoneZones.length > 0) {
+    stoneInst = new THREE.InstancedMesh(
+      baseStoneGeo,
+      stoneInstMat,
+      stoneZones.length * stonesPerZone
+    );
+    stoneInst.receiveShadow = true;
+  }
+
+  for (let zi = 0; zi < hazards.length; zi++) {
+    const h = hazards[zi];
+    if (h.kind === 'water') {
+      const geo = buildConformedStripGeometry(
+        city,
+        h.x,
+        h.z,
+        h.heading,
+        h.length * 1.12,
+        h.width * 1.14,
+        0.045,
+        12,
+        8
+      );
+      const puddleMesh = new THREE.Mesh(geo, waterMat);
+      puddleMesh.receiveShadow = true;
+      objects.push(puddleMesh);
+    } else {
+      const geo = buildConformedStripGeometry(
+        city,
+        h.x,
+        h.z,
+        h.heading,
+        h.length,
+        h.width,
+        0.036,
+        14,
+        6
+      );
+      const bedMesh = new THREE.Mesh(geo, stoneBedMat);
+      bedMesh.receiveShadow = true;
+      objects.push(bedMesh);
+
+      if (stoneInst) {
+        const fx = -Math.sin(h.heading);
+        const fz = -Math.cos(h.heading);
+        const rx = Math.cos(h.heading);
+        const rz = -Math.sin(h.heading);
+        for (let k = 0; k < stonesPerZone; k++) {
+          const seedA = Math.sin((zi + 1) * 91.7 + k * 17.3) * 43758.5453;
+          const seedB = Math.sin((zi + 1) * 47.1 + k * 31.9) * 24634.6345;
+          const u = seedA - Math.floor(seedA);
+          const v = seedB - Math.floor(seedB);
+          const lon = (u - 0.5) * (h.length * 0.92);
+          const lat = (v - 0.5) * (h.width * 0.88);
+          const sx = h.x + fx * lon + rx * lat;
+          const sz = h.z + fz * lon + rz * lat;
+          const sy = sampleRideSurfaceHeight(city.elevation, city.roads, sx, sz) + 0.025;
+
+          dummy.position.set(sx, sy, sz);
+          dummy.rotation.set((u - 0.5) * 0.35, v * Math.PI * 2, (v - 0.5) * 0.35);
+          dummy.scale.set(0.8 + u * 0.9, 0.34 + v * 0.24, 0.85 + ((u + v) % 1) * 0.85);
+          dummy.updateMatrix();
+          stoneInst.setMatrixAt(stoneIdx, dummy.matrix);
+
+          const tone = 0.36 + u * 0.22;
+          stoneColor.setRGB(tone + 0.04, tone + 0.01, tone - 0.03);
+          stoneInst.setColorAt(stoneIdx, stoneColor);
+          stoneIdx += 1;
+        }
+      }
+    }
+  }
+
+  if (stoneInst) {
+    stoneInst.instanceMatrix.needsUpdate = true;
+    if (stoneInst.instanceColor) stoneInst.instanceColor.needsUpdate = true;
+    stoneInst.computeBoundingSphere();
+    objects.push(stoneInst);
+  }
+
+  return { objects, textures };
+}
+
 export function buildCityScene(
   city: CityWorldData,
   textures: ProceduralTextureSet
@@ -1418,6 +1688,14 @@ export function buildCityScene(
     group.add(gate);
   }
 
+  const { objects: hazardObjects, textures: hazardTextures } = buildTerrainHazards(
+    city,
+    textures.dirtMap.anisotropy || 1
+  );
+  for (const haz of hazardObjects) {
+    group.add(haz);
+  }
+
   const checkpointMeshes = buildCheckpoints(city);
   for (const cp of checkpointMeshes) {
     group.add(cp);
@@ -1428,6 +1706,7 @@ export function buildCityScene(
     checkpointMeshes,
     dispose: () => {
       signTextures.forEach((t) => t.dispose());
+      hazardTextures.forEach((t) => t.dispose());
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();

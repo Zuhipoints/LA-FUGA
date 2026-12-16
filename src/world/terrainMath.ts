@@ -1,4 +1,11 @@
-import type { CheckpointNode, CityRoad, ElevationGrid, Point2D } from '../types/city';
+import type {
+  CheckpointNode,
+  CityRoad,
+  ElevationGrid,
+  Point2D,
+  TerrainHazardKind,
+  TerrainHazardZone,
+} from '../types/city';
 
 function cubicHermite(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const a = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
@@ -386,4 +393,139 @@ export function generateRouteCheckpoints(
   }
 
   return chosen;
+}
+
+function samplePathPoseAtFraction(
+  path: Point2D[],
+  fraction: number
+): { x: number; z: number; heading: number } {
+  if (path.length < 2) {
+    return { x: path[0]?.x ?? 0, z: path[0]?.z ?? 0, heading: 0 };
+  }
+  const segLengths: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const len = Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z);
+    segLengths.push(len);
+    totalLen += len;
+  }
+  if (totalLen < 1e-3) {
+    return { x: path[0].x, z: path[0].z, heading: 0 };
+  }
+  const targetDist = Math.max(0, Math.min(totalLen, fraction * totalLen));
+  let accum = 0;
+  for (let i = 0; i < segLengths.length; i++) {
+    const segLen = segLengths[i];
+    if (accum + segLen >= targetDist || i === segLengths.length - 1) {
+      const a = path[i];
+      const b = path[i + 1];
+      const t = segLen > 1e-4 ? Math.max(0, Math.min(1, (targetDist - accum) / segLen)) : 0;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        z: a.z + (b.z - a.z) * t,
+        heading: Math.atan2(-(b.x - a.x), -(b.z - a.z)),
+      };
+    }
+    accum += segLen;
+  }
+  const last = path[path.length - 1];
+  const prev = path[path.length - 2];
+  return {
+    x: last.x,
+    z: last.z,
+    heading: Math.atan2(-(last.x - prev.x), -(last.z - prev.z)),
+  };
+}
+
+export function buildCircuitHazards(path: Point2D[]): TerrainHazardZone[] {
+  if (path.length < 6) return [];
+  const specs: Array<{
+    id: string;
+    kind: TerrainHazardKind;
+    fraction: number;
+    length: number;
+    width: number;
+    label: string;
+  }> = [
+    {
+      id: 'puddle-1',
+      kind: 'water',
+      fraction: 0.17,
+      length: 16,
+      width: 4.9,
+      label: 'Charco de Agua · Terraza 5',
+    },
+    {
+      id: 'stones-1',
+      kind: 'stones',
+      fraction: 0.34,
+      length: 20,
+      width: 4.8,
+      label: 'Camino de Piedras · Terraza 4',
+    },
+    {
+      id: 'puddle-2',
+      kind: 'water',
+      fraction: 0.64,
+      length: 17,
+      width: 4.9,
+      label: 'Charco de Agua · Terraza 2',
+    },
+    {
+      id: 'stones-2',
+      kind: 'stones',
+      fraction: 0.82,
+      length: 21,
+      width: 4.8,
+      label: 'Camino de Piedras · Valle Norte',
+    },
+  ];
+
+  return specs.map((spec) => {
+    const pose = samplePathPoseAtFraction(path, spec.fraction);
+    return {
+      id: spec.id,
+      kind: spec.kind,
+      x: pose.x,
+      z: pose.z,
+      heading: pose.heading,
+      length: spec.length,
+      width: spec.width,
+      label: spec.label,
+    };
+  });
+}
+
+export function detectTerrainHazard(
+  x: number,
+  z: number,
+  jumpHeight: number,
+  hazards?: TerrainHazardZone[]
+): TerrainHazardKind | null {
+  if (!hazards || hazards.length === 0 || jumpHeight > 0.28) {
+    return null;
+  }
+  for (let i = 0; i < hazards.length; i++) {
+    const h = hazards[i];
+    const fx = -Math.sin(h.heading);
+    const fz = -Math.cos(h.heading);
+    const rx = Math.cos(h.heading);
+    const rz = -Math.sin(h.heading);
+    const dx = x - h.x;
+    const dz = z - h.z;
+    const lon = dx * fx + dz * fz;
+    const lat = dx * rx + dz * rz;
+    const halfL = h.length * 0.5;
+    const halfW = h.width * 0.5;
+
+    if (h.kind === 'water') {
+      const norm = (lon / halfL) ** 2 + (lat / halfW) ** 2;
+      if (norm <= 1.05) {
+        return 'water';
+      }
+    } else if (Math.abs(lon) <= halfL && Math.abs(lat) <= halfW) {
+      return 'stones';
+    }
+  }
+  return null;
 }

@@ -134,6 +134,73 @@
   animation: glory-confetti 2.4s ease-out infinite;
 }
 
+@keyframes water-ripple-edge {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+@keyframes water-drop-fall {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.8);
+  }
+  25% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(42px) scale(1.1);
+  }
+}
+
+@keyframes stone-screen-shake {
+  0% {
+    transform: translate(0px, 0px);
+  }
+  20% {
+    transform: translate(-3px, 2px);
+  }
+  40% {
+    transform: translate(3px, -2px);
+  }
+  60% {
+    transform: translate(-2px, -3px);
+  }
+  80% {
+    transform: translate(2px, 3px);
+  }
+  100% {
+    transform: translate(0px, 0px);
+  }
+}
+
+.animate-water-ripple {
+  animation: water-ripple-edge 0.9s ease-in-out infinite;
+}
+
+.animate-water-drop {
+  animation: water-drop-fall 0.85s ease-in infinite;
+}
+
+.animate-stone-shake {
+  animation: stone-screen-shake 0.16s linear infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-turbo-pulse,
   .animate-turbo-streaks,
@@ -141,7 +208,10 @@
   .animate-glory-rays,
   .animate-glory-pop,
   .animate-glory-row,
-  .animate-glory-confetti {
+  .animate-glory-confetti,
+  .animate-water-ripple,
+  .animate-water-drop,
+  .animate-stone-shake {
     animation: none !important;
   }
 }

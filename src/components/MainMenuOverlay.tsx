@@ -207,7 +207,7 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                       {isAuthenticated
                         ? streakStatus.canClaimNow
                           ? `Racha Día ${streakStatus.nextDay}`
-                          : `Racha ${streakStatus.currentStreak}/7`
+                          : `Racha ${streakStatus.currentStreak}/15`
                         : 'Racha 24h'}
                     </span>
                     {isAuthenticated && streakStatus.canClaimNow && (

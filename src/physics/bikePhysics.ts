@@ -1,6 +1,11 @@
-import type { CityBuilding, CityWorldData, Point2D, RedBullBonusType } from '../types/city';
+import type { CityBuilding, CityWorldData, Point2D, RedBullBonusType, TerrainHazardKind } from '../types/city';
 import { CORRIDOR_HALF_WIDTH } from '../three/routeBarriers';
-import { findNearestRoad, sampleRideSurfaceHeight, sampleTerrainSlope } from '../world/terrainMath';
+import {
+  detectTerrainHazard,
+  findNearestRoad,
+  sampleRideSurfaceHeight,
+  sampleTerrainSlope,
+} from '../world/terrainMath';
 
 export interface BikePerformanceMods {
   speedBonus: number;
@@ -70,6 +75,7 @@ export interface BikePhysicsState {
   bananaSeq: number;
   lastBananaX: number;
   lastBananaZ: number;
+  activeHazard: TerrainHazardKind | null;
 }
 
 export const ELBOW_STRIKE_DURATION = 0.42;
@@ -157,6 +163,7 @@ export function createInitialBikeState(city: CityWorldData): BikePhysicsState {
     bananaSeq: 0,
     lastBananaX: 0,
     lastBananaZ: 0,
+    activeHazard: null,
   };
 }
 
@@ -306,6 +313,7 @@ function triggerCrash(
   state.jumpVel = 0;
   state.spin360Timer = 0;
   state.spin360Angle = 0;
+  state.activeHazard = null;
 }
 
 export function triggerElbowStrike(state: BikePhysicsState, side: -1 | 1): boolean {
@@ -470,6 +478,7 @@ export function stepBikePhysics(
 
   if (state.circuitFinished) {
     // Race completed: lock player input and bring bike cleanly to a stop
+    state.activeHazard = null;
     state.cadenceRpm = 0;
     state.driftIntensity = 0;
     state.driftYaw += (0 - state.driftYaw) * Math.min(1, dt * 10);
@@ -656,12 +665,17 @@ export function stepBikePhysics(
     GEAR_MAX_SPEED_MS[gearIdx] * mods.speedBonus * (canSprint ? 1.24 : 1.0) * boostMult;
   const gearTorque = GEAR_TORQUE_FACTOR[gearIdx] * mods.climbBonus;
 
+  const activeHazard = detectTerrainHazard(state.x, state.z, state.jumpHeight, city.hazards);
+  state.activeHazard = activeHazard;
+
   let accel = 0;
   if (input.forward) {
     const speedRatio = Math.max(0, forwardVel / gearMax);
     const pedalCurve = Math.max(0.08, 1 - speedRatio * 0.86);
     const basePower = isSpeedBoosted ? 16.5 : canSprint ? 14.0 : 9.2;
-    accel += basePower * gearTorque * pedalCurve;
+    const hazardPowerMult =
+      activeHazard === 'water' ? 0.56 : activeHazard === 'stones' ? 0.68 : 1.0;
+    accel += basePower * gearTorque * pedalCurve * hazardPowerMult;
   }
 
   if (input.brake) {
@@ -684,9 +698,24 @@ export function stepBikePhysics(
   const gravityAccel = -9.81 * slopeSin * 1.1;
   accel += gravityAccel;
 
-  // Aerodynamic drag & rolling resistance
-  const baseRoll = !state.onRoad ? 0.74 : isDirtTrail ? 0.36 / mods.gripBonus : 0.22;
-  const aeroDrag = 0.0115 * forwardVel * Math.abs(forwardVel);
+  // Aerodynamic drag, rolling resistance & water/stone hazard slowdown
+  const baseRoll =
+    activeHazard === 'water'
+      ? 2.65
+      : activeHazard === 'stones'
+      ? 2.05
+      : !state.onRoad
+      ? 0.74
+      : isDirtTrail
+      ? 0.36 / mods.gripBonus
+      : 0.22;
+  const hazardHydroDrag =
+    activeHazard === 'water'
+      ? 0.145 * forwardVel * Math.abs(forwardVel)
+      : activeHazard === 'stones'
+      ? 0.085 * forwardVel * Math.abs(forwardVel)
+      : 0;
+  const aeroDrag = 0.0115 * forwardVel * Math.abs(forwardVel) + hazardHydroDrag;
   const rollingDrag = forwardVel !== 0 ? Math.sign(forwardVel) * baseRoll : 0;
 
   if (!input.forward && !input.backward && !input.brake && Math.abs(forwardVel) < 0.25 && Math.abs(gravityAccel) < 0.35 && Math.abs(prevLatVel) < 0.25) {
@@ -694,6 +723,13 @@ export function stepBikePhysics(
     if (Math.abs(forwardVel) < 0.05) forwardVel = 0;
   } else {
     forwardVel += (accel - aeroDrag - rollingDrag) * dt;
+  }
+
+  // Soft ceiling inside water puddles & stone paths so riders genuinely slow down
+  if (activeHazard === 'water' && forwardVel > 9.4 * mods.speedBonus) {
+    forwardVel = Math.max(9.4 * mods.speedBonus, forwardVel - dt * 11.5);
+  } else if (activeHazard === 'stones' && forwardVel > 10.8 * mods.speedBonus) {
+    forwardVel = Math.max(10.8 * mods.speedBonus, forwardVel - dt * 8.5);
   }
 
   forwardVel = Math.max(-3.6, Math.min((isSpeedBoosted ? 38.0 : 29.0) * mods.speedBonus, forwardVel));
@@ -713,6 +749,9 @@ export function stepBikePhysics(
     const angularVel =
       state.steerAngle * Math.min(absForward, 15.5) * 0.29 * mods.gripBonus * skidTurnBoost * turnSign;
     state.heading += angularVel * dt;
+    if (activeHazard === 'stones' && absForward > 2.5) {
+      state.heading += Math.sin(state.elapsedSeconds * 31) * 0.032 * dt;
+    }
   }
 
   // Project pre-turn world velocity onto NEW heading to naturally create centrifugal lateral slip!
@@ -727,8 +766,10 @@ export function stepBikePhysics(
   let newFwd = carriedWorldX * newFx + carriedWorldZ * newFz;
   let newLat = carriedWorldX * newRx + carriedWorldZ * newRz;
 
-  // Tire Lateral Grip Limit (dirt is looser than asphalt; braking shares traction budget)
-  const surfaceGripBase = !state.onRoad ? 6.6 : isDirtTrail ? 9.2 : 13.4;
+  // Tire Lateral Grip Limit (dirt/stones/water have looser grip; braking shares traction budget)
+  const hazardGripMult =
+    activeHazard === 'water' ? 0.72 : activeHazard === 'stones' ? 0.78 : 1.0;
+  const surfaceGripBase = (!state.onRoad ? 6.6 : isDirtTrail ? 9.2 : 13.4) * hazardGripMult;
   const brakeGripFactor = isRearSkidBrake ? 0.62 : input.brake ? 0.8 : 1.0;
   const maxLatAccel = surfaceGripBase * mods.gripBonus * brakeGripFactor;
 

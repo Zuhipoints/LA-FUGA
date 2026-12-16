@@ -61,8 +61,11 @@ export interface PaintFinish {
   name: string;
   priceCoins: number;
   hex: string;
+  stripeHex?: string;
   metalness: number;
   roughness: number;
+  streakOnly?: boolean;
+  streakDay?: number;
 }
 
 export interface WheelOption {
@@ -354,7 +357,81 @@ export const PAINT_FINISHES: PaintFinish[] = [
   { id: 'cobalt', name: 'Azul Eléctrico', priceCoins: 1200, hex: '#0284c7', metalness: 0.75, roughness: 0.18 },
   { id: 'emerald', name: 'Verde Montaña', priceCoins: 1400, hex: '#059669', metalness: 0.65, roughness: 0.24 },
   { id: 'titanium', name: 'Titanio Cepillado', priceCoins: 2000, hex: '#cbd5e1', metalness: 0.88, roughness: 0.18 },
+  {
+    id: 'streak-celeste',
+    name: 'Celeste',
+    priceCoins: 0,
+    hex: '#38bdf8',
+    metalness: 0.78,
+    roughness: 0.18,
+    streakOnly: true,
+    streakDay: 3,
+  },
+  {
+    id: 'streak-lila',
+    name: 'Lila',
+    priceCoins: 0,
+    hex: '#c084fc',
+    metalness: 0.76,
+    roughness: 0.2,
+    streakOnly: true,
+    streakDay: 5,
+  },
+  {
+    id: 'streak-rosado',
+    name: 'Rosado',
+    priceCoins: 0,
+    hex: '#f472b6',
+    metalness: 0.76,
+    roughness: 0.2,
+    streakOnly: true,
+    streakDay: 8,
+  },
+  {
+    id: 'streak-purpura',
+    name: 'Púrpura',
+    priceCoins: 0,
+    hex: '#7e22ce',
+    metalness: 0.8,
+    roughness: 0.18,
+    streakOnly: true,
+    streakDay: 10,
+  },
+  {
+    id: 'streak-fucsia',
+    name: 'Fucsia',
+    priceCoins: 0,
+    hex: '#e6007a',
+    metalness: 0.78,
+    roughness: 0.18,
+    streakOnly: true,
+    streakDay: 12,
+  },
+  {
+    id: 'streak-azul-blanco',
+    name: 'Azul con Rayas Blancas',
+    priceCoins: 0,
+    hex: '#1d4ed8',
+    stripeHex: '#f8fafc',
+    metalness: 0.8,
+    roughness: 0.18,
+    streakOnly: true,
+    streakDay: 13,
+  },
+  {
+    id: 'streak-negro-dorado',
+    name: 'Negro con Rayas Doradas',
+    priceCoins: 0,
+    hex: '#111827',
+    stripeHex: '#facc15',
+    metalness: 0.84,
+    roughness: 0.17,
+    streakOnly: true,
+    streakDay: 15,
+  },
 ];
+
+export const STREAK_PAINT_IDS = PAINT_FINISHES.filter((p) => p.streakOnly).map((p) => p.id);
 
 export const WHEEL_OPTIONS: WheelOption[] = [
   { id: 'knobby-mtb', name: 'Tacos MTB', priceCoins: 0, tireThickness: 0.052, deepRim: false, spokeCount: 8, gripBonus: 1.06 },
@@ -387,12 +464,18 @@ export const DEFAULT_LOADOUT: PlayerLoadout = {
 
 export function sanitizePersistedLoadout(
   raw: PlayerLoadout,
-  unlockedSkinParts?: string[]
+  unlockedSkinParts?: string[],
+  unlockedPaints?: string[]
 ): PlayerLoadout {
+  const paintPreset = PAINT_FINISHES.find((p) => p.id === raw.paintId);
+  const paintAllowed =
+    !paintPreset?.streakOnly ||
+    (Array.isArray(unlockedPaints) && unlockedPaints.includes(raw.paintId));
+
   const clean: PlayerLoadout = {
     riderId: raw.riderId,
     bikeModelId: raw.bikeModelId,
-    paintId: raw.paintId,
+    paintId: paintAllowed ? raw.paintId : DEFAULT_LOADOUT.paintId,
     wheelId: raw.wheelId,
     handlebarId: raw.handlebarId,
     forkId: raw.forkId,

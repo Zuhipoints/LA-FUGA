@@ -37,6 +37,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isStreakPaintId(paintId) {
+      return paintId in [
+        'streak-celeste', 'streak-lila', 'streak-rosado',
+        'streak-purpura', 'streak-fucsia', 'streak-azul-blanco', 'streak-negro-dorado'
+      ];
+    }
+
     function isValidLoadout(l) {
       return l is map &&
         l.keys().hasAll(['riderId', 'bikeModelId', 'paintId', 'wheelId', 'handlebarId', 'forkId']) &&
@@ -46,7 +53,11 @@ service cloud.firestore {
         ]) &&
         l.riderId is string && l.riderId in ['mateo', 'valeria', 'diego', 'camila'] &&
         l.bikeModelId is string && l.bikeModelId in ['mtb-enduro', 'ruta-aero', 'gravel-terrazas', 'downhill-pro'] &&
-        l.paintId is string && l.paintId in ['amber', 'crimson', 'carbon', 'cobalt', 'emerald', 'titanium'] &&
+        l.paintId is string && l.paintId in [
+          'amber', 'crimson', 'carbon', 'cobalt', 'emerald', 'titanium',
+          'streak-celeste', 'streak-lila', 'streak-rosado',
+          'streak-purpura', 'streak-fucsia', 'streak-azul-blanco', 'streak-negro-dorado'
+        ] &&
         l.wheelId is string && l.wheelId in ['knobby-mtb', 'gravel-mix', 'aero-carbon', 'slick-road'] &&
         l.handlebarId is string && l.handlebarId in ['flat-trail', 'drop-race', 'riser-bmx', 'flared-gravel'] &&
         l.forkId is string && l.forkId in ['rigid-carbon', 'xc-120', 'double-crown'] &&
@@ -73,14 +84,36 @@ service cloud.firestore {
         (!('shoesSkinId' in l) || (unlockedParts is list && 'vaquero:shoes' in unlockedParts));
     }
 
+    function hasUnlockedPaintForLoadout(l, unlockedPaints) {
+      return !isStreakPaintId(l.paintId) || (unlockedPaints is list && l.paintId in unlockedPaints);
+    }
+
+    function noNewStreakPaintAdded(existingPaints, incomingPaints) {
+      return (!('streak-celeste' in incomingPaints) || 'streak-celeste' in existingPaints) &&
+        (!('streak-lila' in incomingPaints) || 'streak-lila' in existingPaints) &&
+        (!('streak-rosado' in incomingPaints) || 'streak-rosado' in existingPaints) &&
+        (!('streak-purpura' in incomingPaints) || 'streak-purpura' in existingPaints) &&
+        (!('streak-fucsia' in incomingPaints) || 'streak-fucsia' in existingPaints) &&
+        (!('streak-azul-blanco' in incomingPaints) || 'streak-azul-blanco' in existingPaints) &&
+        (!('streak-negro-dorado' in incomingPaints) || 'streak-negro-dorado' in existingPaints);
+    }
+
     function expectedStreakCoins(day) {
       return day == 1 ? 250 :
              day == 2 ? 400 :
-             day == 3 ? 600 :
-             day == 4 ? 850 :
-             day == 5 ? 1100 :
-             day == 6 ? 1500 :
-             day == 7 ? 2500 : 0;
+             day == 3 ? 550 :
+             day == 4 ? 750 :
+             day == 5 ? 900 :
+             day == 6 ? 1100 :
+             day == 7 ? 1500 :
+             day == 8 ? 1650 :
+             day == 9 ? 1800 :
+             day == 10 ? 2000 :
+             day == 11 ? 2200 :
+             day == 12 ? 2500 :
+             day == 13 ? 2800 :
+             day == 14 ? 3200 :
+             day == 15 ? 5000 : 0;
     }
 
     function expectedStreakPart(day) {
@@ -88,6 +121,16 @@ service cloud.firestore {
              day == 4 ? 'vaquero:legs' :
              day == 6 ? 'vaquero:chest' :
              day == 7 ? 'vaquero:head' : '';
+    }
+
+    function expectedStreakPaint(day) {
+      return day == 3 ? 'streak-celeste' :
+             day == 5 ? 'streak-lila' :
+             day == 8 ? 'streak-rosado' :
+             day == 10 ? 'streak-purpura' :
+             day == 12 ? 'streak-fucsia' :
+             day == 13 ? 'streak-azul-blanco' :
+             day == 15 ? 'streak-negro-dorado' : '';
     }
 
     function isStreakResetOrFirst(existingData) {
@@ -105,7 +148,7 @@ service cloud.firestore {
       return isStreakResetOrFirst(existingData)
         ? 1
         : (
-            ('streakCount' in existingData && existingData.streakCount >= 1 && existingData.streakCount < 7)
+            ('streakCount' in existingData && existingData.streakCount >= 1 && existingData.streakCount < 15)
               ? existingData.streakCount + 1
               : 1
           );
@@ -131,6 +174,20 @@ service cloud.firestore {
           );
     }
 
+    function hasValidStreakPaintUnlock(existingData, incomingData, day) {
+      return expectedStreakPaint(day) == ''
+        ? incomingData.unlockedPaints == existingData.unlockedPaints
+        : (
+            (expectedStreakPaint(day) in existingData.unlockedPaints && incomingData.unlockedPaints == existingData.unlockedPaints) ||
+            (
+              !(expectedStreakPaint(day) in existingData.unlockedPaints) &&
+              incomingData.unlockedPaints.size() == existingData.unlockedPaints.size() + 1 &&
+              incomingData.unlockedPaints.hasAll(existingData.unlockedPaints) &&
+              expectedStreakPaint(day) in incomingData.unlockedPaints
+            )
+          );
+    }
+
     function isValidStreakClaim(existingData, incomingData) {
       return (isStreakResetOrFirst(existingData) || canContinueStreak(existingData)) &&
         'streakCount' in incomingData &&
@@ -138,7 +195,8 @@ service cloud.firestore {
         'lastStreakClaimAt' in incomingData &&
         incomingData.lastStreakClaimAt == request.time &&
         incomingData.coins == existingData.coins + expectedStreakCoins(expectedNextStreakDay(existingData)) &&
-        hasValidStreakSkinUnlock(existingData, incomingData, expectedNextStreakDay(existingData));
+        hasValidStreakSkinUnlock(existingData, incomingData, expectedNextStreakDay(existingData)) &&
+        hasValidStreakPaintUnlock(existingData, incomingData, expectedNextStreakDay(existingData));
     }
 
     function isValidUsernameKey(k) {
@@ -193,9 +251,9 @@ service cloud.firestore {
         isBoundedStringList(data.unlockedWheels, 10) &&
         isBoundedStringList(data.unlockedHandlebars, 10) &&
         isBoundedStringList(data.unlockedForks, 10) &&
-        isBoundedStringList(data.unlockedPaints, 12) &&
+        isBoundedStringList(data.unlockedPaints, 20) &&
         (!('unlockedSkinParts' in data) || isValidSkinPartsList(data.unlockedSkinParts)) &&
-        (!('streakCount' in data) || (data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 7)) &&
+        (!('streakCount' in data) || (data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 15)) &&
         (!('lastStreakClaimAt' in data) || data.lastStreakClaimAt is timestamp) &&
         isValidLoadout(data.loadout) &&
         data.activeMatchId is string && data.activeMatchId.size() <= 128 &&
@@ -348,6 +406,8 @@ service cloud.firestore {
         incoming().unlockedHandlebars.size() == 1 &&
         incoming().unlockedForks.size() == 1 &&
         incoming().unlockedPaints.size() == 1 &&
+        noNewStreakPaintAdded([], incoming().unlockedPaints) &&
+        !isStreakPaintId(incoming().loadout.paintId) &&
         (!('unlockedSkinParts' in incoming()) || incoming().unlockedSkinParts.size() == 0) &&
         (!('streakCount' in incoming()) || incoming().streakCount == 0) &&
         !('lastStreakClaimAt' in incoming()) &&
@@ -373,9 +433,10 @@ service cloud.firestore {
               incoming().loadout,
               ('unlockedSkinParts' in existing()) ? existing().unlockedSkinParts : []
             ) &&
+            hasUnlockedPaintForLoadout(incoming().loadout, existing().unlockedPaints) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['loadout', 'activeMatchId', 'updatedAt'])
           ) ||
-          // Action 2: Shop purchase (coins strictly decrease by at least 800)
+          // Action 2: Shop purchase (coins strictly decrease by at least 800; cannot grant streak-only paints)
           (
             isOwner(userId) &&
             incoming().coins <= existing().coins - 800 &&
@@ -386,10 +447,12 @@ service cloud.firestore {
             incoming().unlockedHandlebars.size() >= existing().unlockedHandlebars.size() &&
             incoming().unlockedForks.size() >= existing().unlockedForks.size() &&
             incoming().unlockedPaints.size() >= existing().unlockedPaints.size() &&
+            noNewStreakPaintAdded(existing().unlockedPaints, incoming().unlockedPaints) &&
             hasUnlockedSkinPartsForLoadout(
               incoming().loadout,
               ('unlockedSkinParts' in existing()) ? existing().unlockedSkinParts : []
             ) &&
+            hasUnlockedPaintForLoadout(incoming().loadout, existing().unlockedPaints) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'coins', 'unlockedRiders', 'unlockedBikes', 'unlockedWheels',
               'unlockedHandlebars', 'unlockedForks', 'unlockedPaints',
@@ -488,11 +551,11 @@ service cloud.firestore {
               )
             )
           ) ||
-          // Action 8: Claim 24-hour Daily Streak reward (Coins + Vaquero modular skin parts)
+          // Action 8: Claim 24-hour Daily Streak reward (Coins + Vaquero modular parts + Unique Bike Paints, 15-day loop)
           (
             isOwner(userId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'coins', 'streakCount', 'lastStreakClaimAt', 'unlockedSkinParts', 'updatedAt'
+              'coins', 'streakCount', 'lastStreakClaimAt', 'unlockedSkinParts', 'unlockedPaints', 'updatedAt'
             ]) &&
             isValidStreakClaim(existing(), incoming())
           )
@@ -653,6 +716,10 @@ service cloud.firestore {
                 ? get(/databases/$(database)/documents/users/$(playerId)).data.unlockedSkinParts
                 : []
             )
+          ) &&
+          hasUnlockedPaintForLoadout(
+            incoming().loadout,
+            get(/databases/$(database)/documents/users/$(playerId)).data.unlockedPaints
           ) &&
           incoming().ready == false &&
           incoming().entryPaid == false &&

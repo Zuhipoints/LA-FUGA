@@ -27,10 +27,11 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../firebase';
-import { BIKE_MODELS, DEFAULT_LOADOUT, type PlayerLoadout } from '../types/customization';
+import { BIKE_MODELS, DEFAULT_LOADOUT, PAINT_FINISHES, type PlayerLoadout } from '../types/customization';
 import {
   COIN_SHOP_PACKAGES,
   DAILY_STREAK_COOLDOWN_MS,
+  DAILY_STREAK_MAX_DAYS,
   DAILY_STREAK_RESET_WINDOW_MS,
   DAILY_STREAK_REWARDS,
   getPrizeForPlacement,
@@ -212,6 +213,7 @@ export interface DailyStreakStatus {
   msUntilReset: number;
   nextReward: DailyStreakDayReward;
   unlockedSkinParts: UnlockedSkinPartKey[];
+  unlockedPaints: string[];
 }
 
 export interface DailyStreakClaimResult {
@@ -219,6 +221,8 @@ export interface DailyStreakClaimResult {
   coinsAwarded: number;
   unlockedPart: UnlockedSkinPartKey | null;
   unlockedPartLabel?: string;
+  unlockedPaintId: string | null;
+  unlockedPaintLabel?: string;
   wasReset: boolean;
 }
 
@@ -242,10 +246,16 @@ export function computeDailyStreakStatus(
   profile: UserProfileDoc | null,
   nowMs = Date.now()
 ): DailyStreakStatus {
-  const savedStreak = Math.max(0, Math.min(7, Number(profile?.streakCount ?? 0)));
+  const savedStreak = Math.max(
+    0,
+    Math.min(DAILY_STREAK_MAX_DAYS, Number(profile?.streakCount ?? 0))
+  );
   const lastMs = extractFirestoreTimeMs(profile?.lastStreakClaimAt);
   const unlockedSkinParts: UnlockedSkinPartKey[] = Array.isArray(profile?.unlockedSkinParts)
     ? profile.unlockedSkinParts
+    : [];
+  const unlockedPaints: string[] = Array.isArray(profile?.unlockedPaints)
+    ? profile.unlockedPaints
     : [];
 
   if (!lastMs) {
@@ -258,11 +268,13 @@ export function computeDailyStreakStatus(
       msUntilReset: 0,
       nextReward: DAILY_STREAK_REWARDS[0],
       unlockedSkinParts,
+      unlockedPaints,
     };
   }
 
   const elapsed = Math.max(0, nowMs - lastMs);
-  const cycleNextDay = savedStreak >= 1 && savedStreak < 7 ? savedStreak + 1 : 1;
+  const cycleNextDay =
+    savedStreak >= 1 && savedStreak < DAILY_STREAK_MAX_DAYS ? savedStreak + 1 : 1;
 
   if (elapsed < DAILY_STREAK_COOLDOWN_MS) {
     return {
@@ -274,6 +286,7 @@ export function computeDailyStreakStatus(
       msUntilReset: DAILY_STREAK_RESET_WINDOW_MS - elapsed,
       nextReward: DAILY_STREAK_REWARDS[cycleNextDay - 1] ?? DAILY_STREAK_REWARDS[0],
       unlockedSkinParts,
+      unlockedPaints,
     };
   }
 
@@ -287,6 +300,7 @@ export function computeDailyStreakStatus(
       msUntilReset: DAILY_STREAK_RESET_WINDOW_MS - elapsed,
       nextReward: DAILY_STREAK_REWARDS[cycleNextDay - 1] ?? DAILY_STREAK_REWARDS[0],
       unlockedSkinParts,
+      unlockedPaints,
     };
   }
 
@@ -299,6 +313,7 @@ export function computeDailyStreakStatus(
     msUntilReset: 0,
     nextReward: DAILY_STREAK_REWARDS[0],
     unlockedSkinParts,
+    unlockedPaints,
   };
 }
 
@@ -311,6 +326,7 @@ export async function claimDailyStreakReward(uid: string): Promise<DailyStreakCl
       claimedDay: 1,
       coinsAwarded: 250,
       unlockedPart: null,
+      unlockedPaintId: null,
       wasReset: false,
     };
 
@@ -321,7 +337,10 @@ export async function claimDailyStreakReward(uid: string): Promise<DailyStreakCl
       }
       const data = snap.data() as UserProfileDoc;
       const lastMs = extractFirestoreTimeMs(data.lastStreakClaimAt);
-      const prevStreak = Math.max(0, Math.min(7, Number(data.streakCount ?? 0)));
+      const prevStreak = Math.max(
+        0,
+        Math.min(DAILY_STREAK_MAX_DAYS, Number(data.streakCount ?? 0))
+      );
       const nowMs = Date.now();
       const elapsed = lastMs ? nowMs - lastMs : Number.POSITIVE_INFINITY;
 
@@ -332,12 +351,15 @@ export async function claimDailyStreakReward(uid: string): Promise<DailyStreakCl
       const isResetOrFirst = !lastMs || elapsed > DAILY_STREAK_RESET_WINDOW_MS;
       const nextDay = isResetOrFirst
         ? 1
-        : prevStreak >= 1 && prevStreak < 7
+        : prevStreak >= 1 && prevStreak < DAILY_STREAK_MAX_DAYS
         ? prevStreak + 1
         : 1;
       const reward = DAILY_STREAK_REWARDS[nextDay - 1] ?? DAILY_STREAK_REWARDS[0];
       const prevParts: UnlockedSkinPartKey[] = Array.isArray(data.unlockedSkinParts)
         ? [...data.unlockedSkinParts]
+        : [];
+      const prevPaints: string[] = Array.isArray(data.unlockedPaints)
+        ? [...data.unlockedPaints]
         : [];
 
       const updatePayload: Record<string, unknown> = {
@@ -353,12 +375,20 @@ export async function claimDailyStreakReward(uid: string): Promise<DailyStreakCl
         unlockedPart = reward.skinPart;
       }
 
+      let unlockedPaintId: string | null = null;
+      if (reward.paintId && !prevPaints.includes(reward.paintId)) {
+        updatePayload.unlockedPaints = [...prevPaints, reward.paintId];
+        unlockedPaintId = reward.paintId;
+      }
+
       tx.update(ref, updatePayload);
       result = {
         claimedDay: nextDay,
         coinsAwarded: reward.coins,
         unlockedPart,
         unlockedPartLabel: reward.skinPartLabel,
+        unlockedPaintId,
+        unlockedPaintLabel: reward.paintLabel,
         wasReset: Boolean(lastMs && isResetOrFirst && prevStreak > 0),
       };
     });
@@ -411,6 +441,12 @@ export async function purchaseShopItem(
       throw new Error('Esta bicicleta PRO estará disponible próximamente.');
     }
   }
+  if (category === 'paint') {
+    const paintPreset = PAINT_FINISHES.find((p) => p.id === itemId);
+    if (!paintPreset || paintPreset.streakOnly) {
+      throw new Error('Esta pintura exclusiva se desbloquea en la Racha Diaria.');
+    }
+  }
 
   try {
     await runTransaction(db, async (tx) => {
@@ -460,7 +496,12 @@ export async function purchaseShopItem(
       tx.update(ref, updatePayload);
     });
   } catch (error) {
-    if (error instanceof Error && error.message.includes('monedas')) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('monedas') ||
+        error.message.includes('Racha Diaria') ||
+        error.message.includes('próximamente'))
+    ) {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, path);

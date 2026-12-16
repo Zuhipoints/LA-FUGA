@@ -374,6 +374,10 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     sparkMesh: THREE.InstancedMesh;
     sparkParticles: SparkParticle[];
     sparkCursor: number;
+    splashMesh: THREE.InstancedMesh;
+    splashParticles: DustParticle[];
+    splashCursor: number;
+    splashEmitAccum: number;
     lastCollisionFxTime: number;
     lastResetTrigger: number;
     lastRecoverTrigger: number;
@@ -602,6 +606,42 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     sparkMesh.instanceMatrix.needsUpdate = true;
     scene.add(sparkMesh);
 
+    // Pooled translucent aqua water splash droplets (zero runtime allocation)
+    const SPLASH_POOL_SIZE = 48;
+    const splashGeo = new THREE.SphereGeometry(0.11, 5, 4);
+    const splashMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      roughness: 0.14,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_POOL_SIZE);
+    splashMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    splashMesh.frustumCulled = false;
+    const splashParticles: DustParticle[] = [];
+    for (let i = 0; i < SPLASH_POOL_SIZE; i++) {
+      splashParticles.push({
+        active: false,
+        x: 0,
+        y: -500,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 0,
+        life: 0.42,
+        baseScale: 1,
+      });
+      _dustDummy.position.set(0, -500, 0);
+      _dustDummy.scale.setScalar(0.001);
+      _dustDummy.updateMatrix();
+      splashMesh.setMatrixAt(i, _dustDummy.matrix);
+    }
+    splashMesh.instanceMatrix.needsUpdate = true;
+    scene.add(splashMesh);
+
     const spawnNpcForCity = (targetCity: CityWorldData): RedBullNpcHandle | null => {
       const path = targetCity.circuitPath && targetCity.circuitPath.length >= 6
         ? targetCity.circuitPath
@@ -658,6 +698,10 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       sparkMesh,
       sparkParticles,
       sparkCursor: 0,
+      splashMesh,
+      splashParticles,
+      splashCursor: 0,
+      splashEmitAccum: 0,
       lastCollisionFxTime: -10,
       lastResetTrigger: gearCommandRef.current.resetTrigger,
       lastRecoverTrigger: gearCommandRef.current.recoverTrigger,
@@ -1378,14 +1422,19 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           }
         }
 
-        // Emit rear-tire gravel dust stream while drifting or Speed Boosting
+        // Emit rear-tire gravel dust stream while drifting, Speed Boosting, or crossing stone paths
+        const onStonesHazard = st.activeHazard === 'stones' && Math.abs(st.speed) > 2.4;
+        const onWaterHazard = st.activeHazard === 'water' && Math.abs(st.speed) > 2.2;
         if (
           !st.circuitFinished &&
           st.crashTimer <= 0 &&
           st.jumpHeight <= 0.15 &&
-          ((st.driftIntensity > 0.26 && Math.abs(st.speed) > 4.2) || st.speedBoostTimer > 0)
+          ((st.driftIntensity > 0.26 && Math.abs(st.speed) > 4.2) ||
+            st.speedBoostTimer > 0 ||
+            onStonesHazard)
         ) {
-          const emitIntensity = st.speedBoostTimer > 0 ? 0.85 : st.driftIntensity;
+          const emitIntensity =
+            st.speedBoostTimer > 0 ? 0.85 : onStonesHazard ? 0.68 : st.driftIntensity;
           refs.dustEmitAccum += dt * (18 + emitIntensity * 28);
           const rearYaw = st.heading + st.driftYaw;
           const rearX = st.x + Math.sin(rearYaw) * 0.62;
@@ -1395,15 +1444,47 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             const p = refs.dustParticles[refs.dustCursor];
             refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
             p.active = true;
-            p.x = rearX + (Math.random() - 0.5) * 0.22;
+            p.x = rearX + (Math.random() - 0.5) * 0.24;
             p.y = st.y + 0.14;
-            p.z = rearZ + (Math.random() - 0.5) * 0.22;
-            p.vx = -st.velX * 0.14 + (Math.random() - 0.5) * 1.2;
-            p.vy = 0.65 + emitIntensity * 0.9 + Math.random() * 0.5;
-            p.vz = -st.velZ * 0.14 + (Math.random() - 0.5) * 1.2;
+            p.z = rearZ + (Math.random() - 0.5) * 0.24;
+            p.vx = -st.velX * 0.14 + (Math.random() - 0.5) * 1.4;
+            p.vy = 0.65 + emitIntensity * 0.95 + Math.random() * 0.5;
+            p.vz = -st.velZ * 0.14 + (Math.random() - 0.5) * 1.4;
             p.age = 0;
             p.life = 0.35 + emitIntensity * 0.28;
             p.baseScale = 0.65 + emitIntensity * 0.85;
+          }
+        }
+
+        // Emit radial aqua water splashes when riding through water puddles
+        if (
+          !st.circuitFinished &&
+          st.crashTimer <= 0 &&
+          st.jumpHeight <= 0.18 &&
+          onWaterHazard
+        ) {
+          const speedRatio = Math.min(1, Math.abs(st.speed) / 9.5);
+          refs.splashEmitAccum += dt * (18 + speedRatio * 34);
+          const fx = -Math.sin(st.heading);
+          const fz = -Math.cos(st.heading);
+          const rx = Math.cos(st.heading);
+          const rz = -Math.sin(st.heading);
+          while (refs.splashEmitAccum >= 1) {
+            refs.splashEmitAccum -= 1;
+            const sp = refs.splashParticles[refs.splashCursor];
+            refs.splashCursor = (refs.splashCursor + 1) % refs.splashParticles.length;
+            const sideSign = Math.random() < 0.5 ? -1 : 1;
+            const frontOffset = Math.random() < 0.45 ? 0.52 : -0.52;
+            sp.active = true;
+            sp.x = st.x + fx * frontOffset + rx * sideSign * 0.16;
+            sp.y = st.y + 0.12;
+            sp.z = st.z + fz * frontOffset + rz * sideSign * 0.16;
+            sp.vx = rx * sideSign * (1.4 + Math.random() * 1.8) - st.velX * 0.12;
+            sp.vy = 1.65 + speedRatio * 1.65 + Math.random() * 0.7;
+            sp.vz = rz * sideSign * (1.4 + Math.random() * 1.8) - st.velZ * 0.12;
+            sp.age = 0;
+            sp.life = 0.34 + Math.random() * 0.18;
+            sp.baseScale = 0.72 + speedRatio * 0.65;
           }
         }
 
@@ -1415,7 +1496,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           st.circuitFinished || st.crashTimer > 0 ? 0 : st.speed,
           input.forward && !st.circuitFinished && st.crashTimer <= 0,
           st.onRoad,
-          st.crashTimer > 0 ? 0 : st.driftIntensity
+          st.crashTimer > 0 ? 0 : st.driftIntensity,
+          st.circuitFinished || st.crashTimer > 0 ? null : st.activeHazard
         );
       }
 
@@ -1512,6 +1594,37 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       }
       if (sparksDirty) {
         refs.sparkMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // Advance pooled water splash droplets
+      let splashDirty = false;
+      for (let i = 0; i < refs.splashParticles.length; i++) {
+        const sp = refs.splashParticles[i];
+        if (!sp.active) continue;
+        splashDirty = true;
+        sp.age += dt;
+        if (sp.age >= sp.life) {
+          sp.active = false;
+          _dustDummy.position.set(0, -500, 0);
+          _dustDummy.scale.setScalar(0.001);
+          _dustDummy.updateMatrix();
+          refs.splashMesh.setMatrixAt(i, _dustDummy.matrix);
+          continue;
+        }
+        const progress = sp.age / sp.life;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.z += sp.vz * dt;
+        sp.vy -= 9.5 * dt;
+        const fade = Math.max(0.02, sp.baseScale * (1 - progress * 0.72));
+        _dustDummy.position.set(sp.x, sp.y, sp.z);
+        _dustDummy.rotation.set(0, 0, 0);
+        _dustDummy.scale.set(fade, fade * 1.25, fade);
+        _dustDummy.updateMatrix();
+        refs.splashMesh.setMatrixAt(i, _dustDummy.matrix);
+      }
+      if (splashDirty) {
+        refs.splashMesh.instanceMatrix.needsUpdate = true;
       }
 
       // Update 3D Bicycle transform & articulated animation
@@ -1882,6 +1995,20 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         camera.position.copy(_fpWorldPos);
         _fpLookDir.set(forwardX, Math.sin(st.pitchAngle) - 0.1, forwardZ).normalize();
         _camLookAt.copy(camera.position).addScaledVector(_fpLookDir, 18);
+        if (!countdownLock && !st.circuitFinished && st.crashTimer <= 0) {
+          if (st.activeHazard === 'stones' && speedKmh > 5) {
+            const shakeScale = Math.min(1, speedKmh / 35);
+            const jx = (Math.sin(elapsed * 38.5) * 0.65 + Math.cos(elapsed * 63.1) * 0.35) * 0.042 * shakeScale;
+            const jy = (Math.cos(elapsed * 45.2) * 0.7 + Math.sin(elapsed * 74.3) * 0.3) * 0.052 * shakeScale;
+            camera.position.x += jx;
+            camera.position.y += jy;
+            _camLookAt.x += jx * 0.4;
+            _camLookAt.y += jy * 0.4;
+          } else if (st.activeHazard === 'water' && speedKmh > 4) {
+            const dragBob = Math.sin(elapsed * 16.5) * 0.022 * Math.min(1, speedKmh / 24);
+            camera.position.y += dragBob;
+          }
+        }
         camera.lookAt(_camLookAt);
       } else if (camMode === 'cinematic') {
         const orbitAngle = st.heading + Math.sin(elapsed * 0.35) * 0.75 + 0.55;
@@ -1966,17 +2093,41 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           targetLookY,
           st.z + forwardZ * lookAheadDist
         );
+
+        if (!countdownLock && !st.circuitFinished && st.crashTimer <= 0) {
+          if (st.activeHazard === 'stones' && speedKmh > 5) {
+            const shakeScale = Math.min(1, speedKmh / 35);
+            const jx = (Math.sin(elapsed * 37.5) * 0.65 + Math.cos(elapsed * 61.3) * 0.35) * 0.055 * shakeScale;
+            const jy = (Math.cos(elapsed * 43.2) * 0.7 + Math.sin(elapsed * 73.1) * 0.3) * 0.068 * shakeScale;
+            camera.position.x += jx;
+            camera.position.y += jy;
+            _camLookAt.x += jx * 0.55;
+            _camLookAt.y += jy * 0.65;
+          } else if (st.activeHazard === 'water' && speedKmh > 4) {
+            const dragBob = Math.sin(elapsed * 16.5) * 0.025 * Math.min(1, speedKmh / 24);
+            camera.position.y += dragBob;
+            _camLookAt.y += dragBob * 0.5;
+          }
+        }
         camera.lookAt(_camLookAt);
       }
 
-      // Subtle dynamic FOV expansion at high speed
+      // Dynamic FOV expansion at speed + deceleration compression in water puddles / stone paths
+      const hazardFovOffset =
+        !menuOpen && !countdownLock && !st.circuitFinished && st.crashTimer <= 0
+          ? st.activeHazard === 'water'
+            ? -4.6
+            : st.activeHazard === 'stones'
+            ? -2.2
+            : 0
+          : 0;
       const targetFov = menuOpen
         ? camera.aspect < 1.15
           ? 47
           : 45
         : camMode === 'first-person'
-        ? 74 + Math.min(10, speedKmh * 0.16)
-        : 62 + Math.min(12, speedKmh * 0.18);
+        ? 74 + Math.min(10, speedKmh * 0.16) + hazardFovOffset
+        : 62 + Math.min(12, speedKmh * 0.18) + hazardFovOffset;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6, dt);
         camera.updateProjectionMatrix();
@@ -2021,6 +2172,10 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
               : 0,
           spin360Timer: st.spin360Timer,
           isAirborne: st.jumpHeight > 0.05,
+          activeHazard:
+            menuOpen || countdownLock || st.circuitFinished || st.crashTimer > 0
+              ? null
+              : st.activeHazard,
           practiceBot: !matchIdRef.current
             ? {
                 name: PRACTICE_BOT_NAME,
@@ -2102,6 +2257,10 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       if (sceneRefs.current?.sparkMesh) {
         sceneRefs.current.sparkMesh.geometry.dispose();
         (sceneRefs.current.sparkMesh.material as THREE.Material).dispose();
+      }
+      if (sceneRefs.current?.splashMesh) {
+        sceneRefs.current.splashMesh.geometry.dispose();
+        (sceneRefs.current.splashMesh.material as THREE.Material).dispose();
       }
       if (sceneRefs.current?.remoteRigs) {
         for (const entry of sceneRefs.current.remoteRigs.values()) {

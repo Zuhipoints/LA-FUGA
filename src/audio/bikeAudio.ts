@@ -1,3 +1,5 @@
+import type { TerrainHazardKind } from '../types/city';
+
 export class BikeAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -77,26 +79,50 @@ export class BikeAudioEngine {
     this.initialized = true;
   }
 
-  public update(speedMs: number, isPedaling: boolean, onRoad: boolean, driftIntensity = 0) {
+  public update(
+    speedMs: number,
+    isPedaling: boolean,
+    onRoad: boolean,
+    driftIntensity = 0,
+    activeHazard: TerrainHazardKind | null = null
+  ) {
     if (!this.initialized || !this.ctx || !this.windGain || !this.windFilter || this.muted) return;
     if (this.ctx.state !== 'running') return;
 
     const absSpeed = Math.abs(speedMs);
     const now = this.ctx.currentTime;
 
-    // Wind rush above 4 m/s (~14 km/h)
+    // Wind rush above 4 m/s (~14 km/h) + coarse stone path rumble
     const windLevel = Math.max(0, Math.min(0.24, (absSpeed - 3.5) * 0.012));
-    const rumbleBoost = !onRoad && absSpeed > 1 ? 0.06 : 0;
-    this.windGain.gain.setTargetAtTime(windLevel + rumbleBoost, now, 0.08);
-    this.windFilter.frequency.setTargetAtTime(220 + absSpeed * 48, now, 0.08);
-
-    // Gravel skid hiss during drifting / sliding
-    if (this.skidGain && this.skidFilter) {
-      const skidLevel = driftIntensity > 0.22 && absSpeed > 3.5
-        ? Math.min(0.22, (driftIntensity - 0.22) * 0.28)
+    const rumbleBoost =
+      activeHazard === 'stones' && absSpeed > 1.5
+        ? Math.min(0.18, 0.055 + absSpeed * 0.013)
+        : !onRoad && absSpeed > 1
+        ? 0.06
         : 0;
+    this.windGain.gain.setTargetAtTime(windLevel + rumbleBoost, now, 0.06);
+    this.windFilter.frequency.setTargetAtTime(
+      activeHazard === 'stones' ? 190 + absSpeed * 18 : 220 + absSpeed * 48,
+      now,
+      0.06
+    );
+
+    // Gravel skid hiss, water splash hiss, or rocky clatter
+    if (this.skidGain && this.skidFilter) {
+      let skidLevel =
+        driftIntensity > 0.22 && absSpeed > 3.5
+          ? Math.min(0.22, (driftIntensity - 0.22) * 0.28)
+          : 0;
+      let skidFreq = 720 + driftIntensity * 680;
+      if (activeHazard === 'water' && absSpeed > 1.5) {
+        skidLevel = Math.max(skidLevel, Math.min(0.26, 0.075 + absSpeed * 0.018));
+        skidFreq = 1480 + absSpeed * 55;
+      } else if (activeHazard === 'stones' && absSpeed > 1.8) {
+        skidLevel = Math.max(skidLevel, Math.min(0.16, 0.045 + absSpeed * 0.01));
+        skidFreq = 520 + absSpeed * 22;
+      }
       this.skidGain.gain.setTargetAtTime(skidLevel, now, 0.04);
-      this.skidFilter.frequency.setTargetAtTime(720 + driftIntensity * 680, now, 0.05);
+      this.skidFilter.frequency.setTargetAtTime(skidFreq, now, 0.05);
     }
 
     // Classic bicycle freehub clicks when coasting!

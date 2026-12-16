@@ -175,11 +175,15 @@ export type UnlockedSkinPartKey =
   | 'vaquero:legs'
   | 'vaquero:shoes';
 
+export const DAILY_STREAK_MAX_DAYS = 15;
+
 export interface DailyStreakDayReward {
   day: number;
   coins: number;
   skinPart?: UnlockedSkinPartKey;
   skinPartLabel?: string;
+  paintId?: string;
+  paintLabel?: string;
 }
 
 export const DAILY_STREAK_REWARDS: DailyStreakDayReward[] = [
@@ -190,25 +194,68 @@ export const DAILY_STREAK_REWARDS: DailyStreakDayReward[] = [
     skinPart: 'vaquero:shoes',
     skinPartLabel: 'Botas Vaqueras (Zapatos)',
   },
-  { day: 3, coins: 600 },
+  {
+    day: 3,
+    coins: 550,
+    paintId: 'streak-celeste',
+    paintLabel: 'Pintura Celeste',
+  },
   {
     day: 4,
-    coins: 850,
+    coins: 750,
     skinPart: 'vaquero:legs',
     skinPartLabel: 'Jeans + Hebilla Dorada (Pantalones)',
   },
-  { day: 5, coins: 1100 },
+  {
+    day: 5,
+    coins: 900,
+    paintId: 'streak-lila',
+    paintLabel: 'Pintura Lila',
+  },
   {
     day: 6,
-    coins: 1500,
+    coins: 1100,
     skinPart: 'vaquero:chest',
     skinPartLabel: 'Chaleco Cuero & Pañuelo (Pecho)',
   },
   {
     day: 7,
-    coins: 2500,
+    coins: 1500,
     skinPart: 'vaquero:head',
     skinPartLabel: 'Sombrero Texano (Cabeza)',
+  },
+  {
+    day: 8,
+    coins: 1650,
+    paintId: 'streak-rosado',
+    paintLabel: 'Pintura Rosado',
+  },
+  { day: 9, coins: 1800 },
+  {
+    day: 10,
+    coins: 2000,
+    paintId: 'streak-purpura',
+    paintLabel: 'Pintura Púrpura',
+  },
+  { day: 11, coins: 2200 },
+  {
+    day: 12,
+    coins: 2500,
+    paintId: 'streak-fucsia',
+    paintLabel: 'Pintura Fucsia',
+  },
+  {
+    day: 13,
+    coins: 2800,
+    paintId: 'streak-azul-blanco',
+    paintLabel: 'Pintura Azul con Rayas Blancas',
+  },
+  { day: 14, coins: 3200 },
+  {
+    day: 15,
+    coins: 5000,
+    paintId: 'streak-negro-dorado',
+    paintLabel: 'Pintura Negro con Rayas Doradas',
   },
 ];
 

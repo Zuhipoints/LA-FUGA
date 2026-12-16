@@ -1,4 +1,5 @@
 import demJson from './felipeAcostaDem.json';
+import { buildCircuitHazards } from './terrainMath';
 import type {
   CheckpointNode,
   CityArea,
@@ -416,6 +417,7 @@ export function buildFelipeAcostaWorld(): CityWorldData {
   const start = circuitLoop[0];
   const next = circuitLoop[1];
   const startHeading = Math.atan2(-(next.x - start.x), -(next.z - start.z));
+  const hazards = buildCircuitHazards(circuitLoop);
 
   return {
     id: 'preset-felipe-acosta',
@@ -436,6 +438,7 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     },
     checkpoints,
     circuitPath: circuitLoop,
+    hazards,
     biome: 'mountain',
   };
 }

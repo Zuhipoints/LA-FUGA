@@ -829,6 +829,38 @@ function createHulkChestTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createStripedPaintTexture(baseHex: string, stripeHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Bold twin longitudinal racing stripes + crisp highlight pins
+    ctx.fillStyle = stripeHex;
+    ctx.fillRect(24, 0, 22, 128);
+    ctx.fillRect(82, 0, 22, 128);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.fillRect(20, 0, 3, 128);
+    ctx.fillRect(105, 0, 3, 128);
+
+    // Subtle circumferential band so stripes read clearly from side & front views
+    ctx.fillStyle = stripeHex;
+    ctx.globalAlpha = 0.28;
+    ctx.fillRect(0, 56, 128, 16);
+    ctx.globalAlpha = 1;
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function buildWheel(
   radius: number,
   tireThickness: number,
@@ -973,6 +1005,17 @@ export function createBicycleRig(
         emissive: 0x450a0a,
         emissiveIntensity: 0.18,
       })
+    : paint.stripeHex
+    ? (() => {
+        const tex = createStripedPaintTexture(paint.hex, paint.stripeHex);
+        createdTextures.push(tex);
+        return new THREE.MeshStandardMaterial({
+          map: tex,
+          color: 0xffffff,
+          metalness: Math.min(0.88, paint.metalness + 0.18),
+          roughness: Math.max(0.16, paint.roughness * 0.8),
+        });
+      })()
     : new THREE.MeshStandardMaterial({
         color: new THREE.Color(paint.hex),
         metalness: Math.min(0.85, paint.metalness + 0.15),
@@ -1277,8 +1320,16 @@ export function createBicycleRig(
   const headTop = new THREE.Vector3(0, (isSloping ? 0.84 : 0.81) + yLift, -0.44);
   const headBottom = new THREE.Vector3(0, 0.68 + yLift, -0.48);
 
+  const stripeAccentMat =
+    !isProNeon && !isProGold && !isProSpiderman && paint.stripeHex
+      ? new THREE.MeshStandardMaterial({
+          color: new THREE.Color(paint.stripeHex),
+          metalness: 0.86,
+          roughness: 0.18,
+        })
+      : undefined;
   const wheelAccentMat = proNeonCyanLedMat ?? proGoldHighlightMat ?? frameMat;
-  const wheelSecondaryMat = proNeonMagentaLedMat ?? spideyBlueMat ?? undefined;
+  const wheelSecondaryMat = proNeonMagentaLedMat ?? spideyBlueMat ?? stripeAccentMat;
   const rimDeepMat = proGoldHighlightMat ?? spideyBlueMat ?? carbonMat;
   const wheelSpokeMat = proNeonCyanLedMat ?? alloyMat;
   const wheelAltSpokeMat = proNeonMagentaLedMat ?? (isProSpiderman ? frameMat : undefined);

@@ -107,6 +107,7 @@ function loadSavedLoadout(): PlayerLoadout {
         ...DEFAULT_LOADOUT,
         ...parsed,
       },
+      [],
       []
     );
   } catch {
@@ -203,8 +204,8 @@ export default function App() {
         setActiveMatch(null);
         setMatchPlayers([]);
         setLastStreakClaimResult(null);
-        setEquippedLoadout((prev) => sanitizePersistedLoadout(prev, []));
-        setPreviewLoadout((prev) => sanitizePersistedLoadout(prev, []));
+        setEquippedLoadout((prev) => sanitizePersistedLoadout(prev, [], []));
+        setPreviewLoadout((prev) => sanitizePersistedLoadout(prev, [], []));
       }
     });
     return unsub;
@@ -221,7 +222,8 @@ export default function App() {
         if (cancelled) return;
         const cleanInitial = sanitizePersistedLoadout(
           initial.loadout,
-          initial.unlockedSkinParts ?? []
+          initial.unlockedSkinParts ?? [],
+          initial.unlockedPaints ?? []
         );
         setProfile(initial);
         setEquippedLoadout(cleanInitial);
@@ -236,7 +238,8 @@ export default function App() {
             if (next) {
               const cleanNext = sanitizePersistedLoadout(
                 next.loadout,
-                next.unlockedSkinParts ?? []
+                next.unlockedSkinParts ?? [],
+                next.unlockedPaints ?? []
               );
               setProfile(next);
               setEquippedLoadout(cleanNext);
@@ -425,7 +428,11 @@ export default function App() {
     (next: PlayerLoadout) => {
       if (activeMatchId || !inMenu) return;
       if (BIKE_MODELS.find((b) => b.id === next.bikeModelId)?.comingSoon) return;
-      const sanitized = sanitizePersistedLoadout(next, profile?.unlockedSkinParts ?? []);
+      const sanitized = sanitizePersistedLoadout(
+        next,
+        profile?.unlockedSkinParts ?? [],
+        profile?.unlockedPaints ?? []
+      );
       setEquippedLoadout(sanitized);
       setPreviewLoadout(sanitized);
       try {
@@ -437,7 +444,7 @@ export default function App() {
         void saveUserLoadout(authUser.uid, sanitized);
       }
     },
-    [activeMatchId, inMenu, authUser, profile?.unlockedSkinParts]
+    [activeMatchId, inMenu, authUser, profile?.unlockedSkinParts, profile?.unlockedPaints]
   );
 
   const handlePurchaseItem = useCallback(
@@ -451,7 +458,11 @@ export default function App() {
       if (category === 'bike' && BIKE_MODELS.find((b) => b.id === itemId)?.comingSoon) {
         return;
       }
-      const sanitized = sanitizePersistedLoadout(nextLoadout, profile?.unlockedSkinParts ?? []);
+      const sanitized = sanitizePersistedLoadout(
+        nextLoadout,
+        profile?.unlockedSkinParts ?? [],
+        profile?.unlockedPaints ?? []
+      );
       setBusy(true);
       setUiError(null);
       try {
@@ -464,7 +475,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [authUser, activeMatchId, inMenu, profile?.unlockedSkinParts]
+    [authUser, activeMatchId, inMenu, profile?.unlockedSkinParts, profile?.unlockedPaints]
   );
 
   const handleClaimDailyStreak = useCallback(async () => {
@@ -825,6 +836,7 @@ export default function App() {
       bonusTimer: 0,
       spin360Timer: 0,
       isAirborne: false,
+      activeHazard: null,
     };
   });
 
@@ -1272,6 +1284,56 @@ export default function App() {
                     'radial-gradient(circle at center, transparent 44%, black 86%)',
                 }}
               />
+            </div>
+          )}
+
+          {telemetry.activeHazard === 'water' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-10 overflow-hidden"
+            >
+              <div
+                className="absolute inset-0 animate-water-ripple"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 50%, rgba(14,116,144,0.34) 78%, rgba(56,189,248,0.56) 100%)',
+                }}
+              />
+              {[
+                { left: '8%', top: '14%', delay: '0s' },
+                { left: '19%', top: '68%', delay: '0.25s' },
+                { left: '84%', top: '18%', delay: '0.15s' },
+                { left: '90%', top: '62%', delay: '0.4s' },
+                { left: '30%', top: '82%', delay: '0.55s' },
+                { left: '72%', top: '79%', delay: '0.32s' },
+              ].map((drop, idx) => (
+                <span
+                  key={idx}
+                  className="absolute w-2.5 h-5 rounded-full bg-sky-200/65 animate-water-drop"
+                  style={{ left: drop.left, top: drop.top, animationDelay: drop.delay }}
+                />
+              ))}
+              <div className="absolute top-16 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-300/60 text-cyan-200 text-[11px] font-extrabold tracking-wider uppercase shadow-lg whitespace-nowrap">
+                Charco de Agua · Velocidad Reducida
+              </div>
+            </div>
+          )}
+
+          {telemetry.activeHazard === 'stones' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-10 overflow-hidden animate-stone-shake"
+            >
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 52%, rgba(120,90,56,0.32) 80%, rgba(180,120,62,0.52) 100%)',
+                }}
+              />
+              <div className="absolute top-16 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-amber-950/90 border border-amber-400/60 text-amber-200 text-[11px] font-extrabold tracking-wider uppercase shadow-lg whitespace-nowrap">
+                Camino de Piedras · Terreno Irregular
+              </div>
             </div>
           )}
         </>

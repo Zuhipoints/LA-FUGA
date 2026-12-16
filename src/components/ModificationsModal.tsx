@@ -223,7 +223,8 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
           legsSkinId: 'vaquero',
           shoesSkinId: 'vaquero',
         },
-        unlockedSkinParts
+        unlockedSkinParts,
+        unlockedPaints
       );
       onEquipLoadout(nextEquipped);
     }
@@ -250,7 +251,7 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
       } else {
         nextEquipped[field] = skinId;
       }
-      onEquipLoadout(sanitizePersistedLoadout(nextEquipped, unlockedSkinParts));
+      onEquipLoadout(sanitizePersistedLoadout(nextEquipped, unlockedSkinParts, unlockedPaints));
     }
   };
 
@@ -882,14 +883,22 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                   <span className="text-amber-400 font-mono">
                     {unlockedPaints.includes(selectedPaint.id)
                       ? 'Desbloqueada'
+                      : selectedPaint.streakOnly
+                      ? `Racha Día ${selectedPaint.streakDay}`
                       : `${selectedPaint.priceCoins.toLocaleString()} monedas`}
                   </span>
                 </div>
-                <div className="grid grid-cols-6 gap-2">
+                <div className="grid grid-cols-5 sm:grid-cols-7 gap-2">
                   {PAINT_FINISHES.map((paint) => {
                     const unlocked = unlockedPaints.includes(paint.id);
                     const equipped = equippedLoadout.paintId === paint.id;
                     const previewing = previewLoadout.paintId === paint.id;
+                    const swatchStyle: React.CSSProperties = paint.stripeHex
+                      ? {
+                          background: `linear-gradient(135deg, ${paint.hex} 0%, ${paint.hex} 38%, ${paint.stripeHex} 38%, ${paint.stripeHex} 56%, ${paint.hex} 56%, ${paint.hex} 72%, ${paint.stripeHex} 72%, ${paint.stripeHex} 84%, ${paint.hex} 84%)`,
+                        }
+                      : { backgroundColor: paint.hex };
+
                     return (
                       <button
                         key={paint.id}
@@ -902,7 +911,11 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                           }
                         }}
                         title={`${paint.name}${
-                          unlocked ? '' : ` · ${paint.priceCoins.toLocaleString()} monedas`
+                          unlocked
+                            ? ''
+                            : paint.streakOnly
+                            ? ` · Exclusiva Racha Día ${paint.streakDay}`
+                            : ` · ${paint.priceCoins.toLocaleString()} monedas`
                         }`}
                         aria-label={paint.name}
                         className={`relative h-9 rounded-lg border-2 transition-transform flex items-center justify-center ${
@@ -912,29 +925,48 @@ export const ModificationsModal: React.FC<ModificationsModalProps> = ({
                             ? 'border-sky-300 scale-105'
                             : 'border-white/20 hover:border-white/50'
                         }`}
-                        style={{ backgroundColor: paint.hex }}
+                        style={swatchStyle}
                       >
-                        {!unlocked && <Lock className="w-3.5 h-3.5 text-white drop-shadow" />}
+                        {!unlocked && (
+                          <span className="px-1 py-0.5 rounded bg-slate-950/75 flex items-center gap-0.5 text-[9px] font-bold text-white">
+                            <Lock className="w-2.5 h-2.5" />
+                            {paint.streakOnly ? `D${paint.streakDay}` : ''}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
-                {!unlockedPaints.includes(previewLoadout.paintId) && (
-                  <button
-                    type="button"
-                    disabled={busy || !isAuthenticated || coins < selectedPaint.priceCoins}
-                    onClick={() =>
-                      onPurchaseItem('paint', selectedPaint.id, selectedPaint.priceCoins, {
-                        ...equippedLoadout,
-                        paintId: selectedPaint.id,
-                      })
-                    }
-                    className="w-full py-1.5 px-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-slate-950 font-bold text-xs rounded-lg flex items-center justify-center gap-1.5"
-                  >
-                    <Coins className="w-3.5 h-3.5" />
-                    Comprar pintura {selectedPaint.name} ({selectedPaint.priceCoins.toLocaleString()})
-                  </button>
-                )}
+                {!unlockedPaints.includes(previewLoadout.paintId) &&
+                  (selectedPaint.streakOnly ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClose();
+                        onOpenDailyStreak?.();
+                      }}
+                      className="w-full py-1.5 px-3 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/50 text-fuchsia-200 font-bold text-xs rounded-lg flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Flame className="w-3.5 h-3.5 text-amber-300" />
+                      Pintura Única · Desbloquea en Racha Día {selectedPaint.streakDay}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || !isAuthenticated || coins < selectedPaint.priceCoins}
+                      onClick={() =>
+                        onPurchaseItem('paint', selectedPaint.id, selectedPaint.priceCoins, {
+                          ...equippedLoadout,
+                          paintId: selectedPaint.id,
+                        })
+                      }
+                      className="w-full py-1.5 px-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-slate-950 font-bold text-xs rounded-lg flex items-center justify-center gap-1.5"
+                    >
+                      <Coins className="w-3.5 h-3.5" />
+                      Comprar pintura {selectedPaint.name} (
+                      {selectedPaint.priceCoins.toLocaleString()})
+                    </button>
+                  ))}
               </div>
 
               {/* Wheels */}
