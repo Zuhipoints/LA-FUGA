@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CityWorldData, Point2D } from '../types/city';
-import { sampleBenchTerrainHeight } from '../world/terrainMath';
+import { evalGapJumpOffset, sampleRideSurfaceHeight } from '../world/terrainMath';
 
 export const CORRIDOR_HALF_WIDTH = 4.3;
 
@@ -184,15 +184,16 @@ export function buildRouteBarriers(
       const px = curr.x + nx * CORRIDOR_HALF_WIDTH * side;
       const pz = curr.z + nz * CORRIDOR_HALF_WIDTH * side;
 
-      // Never place a barrier post inside the active riding width of ANY segment or adjacent leg
+      // Never place a barrier post inside the active riding width of ANY segment, adjacent leg, or gap pit void
       const distAny = minDistanceToEntireCircuit(px, pz, resampled);
       const distOther = minDistanceToCircuitOutsideWindow(px, pz, resampled, i, 5);
-      if (distAny < safeMinDistFromPath || distOther < CORRIDOR_HALF_WIDTH + 0.1) {
+      const pitHit = evalGapJumpOffset(city.jumpZones, px, pz, false);
+      if (distAny < safeMinDistFromPath || distOther < CORRIDOR_HALF_WIDTH + 0.1 || pitHit.inPitVoid) {
         prevPost = null;
         continue;
       }
 
-      const py = sampleBenchTerrainHeight(city.elevation, city.roads, px, pz);
+      const py = sampleRideSurfaceHeight(city.elevation, city.roads, px, pz);
       const currPost: PostTransform = { x: px, y: py, z: pz };
       posts.push(currPost);
 

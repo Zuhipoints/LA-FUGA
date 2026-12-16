@@ -1,5 +1,5 @@
 import demJson from './felipeAcostaDem.json';
-import { buildCircuitHazards } from './terrainMath';
+import { buildCircuitGapJumps, buildCircuitHazards } from './terrainMath';
 import type {
   CheckpointNode,
   CityArea,
@@ -413,6 +413,13 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     };
   });
 
+  // Build 2 elevated gap jumps along fast straight stretches of the dirt circuit
+  const jumpZones = buildCircuitGapJumps(circuitLoop);
+  const dirtRoad = roads.find((r) => r.id === 'fa-circuito-terrazas');
+  if (dirtRoad) {
+    dirtRoad.jumpZones = jumpZones;
+  }
+
   // Initial spawn at Upper Ridge (top) heading East down through the 5 terraces!
   const start = circuitLoop[0];
   const next = circuitLoop[1];
@@ -439,6 +446,7 @@ export function buildFelipeAcostaWorld(): CityWorldData {
     checkpoints,
     circuitPath: circuitLoop,
     hazards,
+    jumpZones,
     biome: 'mountain',
   };
 }

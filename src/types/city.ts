@@ -5,12 +5,32 @@ export interface Point2D {
   z: number;
 }
 
+export interface GapJumpZone {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  heading: number;
+  width: number;
+  rampLength: number;
+  gapLength: number;
+  landingLength: number;
+  rampHeight: number;
+  landingHeight: number;
+  pitDepth: number;
+  minSpeedMs: number;
+  respawnX: number;
+  respawnZ: number;
+  respawnHeading: number;
+}
+
 export interface CityRoad {
   id: string;
   name?: string;
   kind: RoadKind;
   points: Point2D[];
   width: number;
+  jumpZones?: GapJumpZone[];
 }
 
 export interface CityBuilding {
@@ -34,6 +54,7 @@ export interface ElevationGrid {
   halfSize: number;
   /** Optional rectangular half-extents */
   halfSizeX?: number;
+  /** Optional rectangular half-extents */
   halfSizeZ?: number;
   /** Number of samples per axis for square grids */
   size: number;
@@ -91,6 +112,8 @@ export interface CityWorldData {
   circuitPath?: Point2D[];
   /** Water puddles & stone paths along circuit */
   hazards?: TerrainHazardZone[];
+  /** Elevated gap jump zones with approach kickers, open pits & downhill landings */
+  jumpZones?: GapJumpZone[];
   biome: 'coastal' | 'mountain' | 'urban' | 'historic';
 }
 

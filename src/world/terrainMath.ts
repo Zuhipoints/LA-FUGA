@@ -2,6 +2,7 @@ import type {
   CheckpointNode,
   CityRoad,
   ElevationGrid,
+  GapJumpZone,
   Point2D,
   TerrainHazardKind,
   TerrainHazardZone,
@@ -97,6 +98,9 @@ export function sampleTerrainSlope(
 
 export interface NearestRoadResult {
   distance: number;
+  signedLat: number; // Negative = Left of road direction, Positive = Right of road direction
+  normalX: number; // Unit vector pointing to Rider's RIGHT
+  normalZ: number;
   point: Point2D;
   heading: number;
   road: CityRoad | null;
@@ -107,31 +111,45 @@ export interface NearestRoadResult {
 export const ROAD_SURFACE_OFFSET = 0.42;
 export const DIRT_SURFACE_OFFSET = 0.48;
 
-const roadElevationCache = new WeakMap<
-  CityRoad,
-  { grid: ElevationGrid; heights: Float32Array }
->();
+interface CachedRoadProfile {
+  grid: ElevationGrid;
+  heights: Float32Array;
+  bankSigned: Float32Array; // -1..+1: positive raises Right edge (+lat), negative raises Left edge (-lat)
+  cumDist: Float32Array;
+  totalDist: number;
+}
 
-function getSmoothedRoadHeights(grid: ElevationGrid, road: CityRoad): Float32Array {
-  const cached = roadElevationCache.get(road);
+const roadProfileCache = new WeakMap<CityRoad, CachedRoadProfile>();
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function getRoadProfile(grid: ElevationGrid, road: CityRoad): CachedRoadProfile {
+  const cached = roadProfileCache.get(road);
   if (cached && cached.grid === grid && cached.heights.length === road.points.length) {
-    return cached.heights;
+    return cached;
   }
 
   const pts = road.points;
   const n = pts.length;
   let curr = new Float32Array(n);
   let next = new Float32Array(n);
+  const cumDist = new Float32Array(n);
 
   for (let i = 0; i < n; i++) {
     curr[i] = sampleGroundHeight(grid, pts[i].x, pts[i].z);
+    if (i > 0) {
+      cumDist[i] = cumDist[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    }
   }
+  const totalDist = n > 0 ? cumDist[n - 1] : 0;
 
   const isClosed =
     n > 3 && Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z) < 1.5;
 
-  // Multi-pass longitudinal Laplacian smoothing eliminates 1m DEM steps along curves while keeping true climbs/descents
-  const passes = road.kind === 'dirt' ? 10 : 6;
+  // Fewer smoothing passes on dirt trails preserve realistic natural mountain grade changes
+  const passes = road.kind === 'dirt' ? 6 : 6;
   for (let pass = 0; pass < passes; pass++) {
     for (let i = 0; i < n; i++) {
       if (!isClosed && (i === 0 || i === n - 1)) {
@@ -150,8 +168,79 @@ function getSmoothedRoadHeights(grid: ElevationGrid, road: CityRoad): Float32Arr
     next = tmp;
   }
 
-  roadElevationCache.set(road, { grid, heights: curr });
-  return curr;
+  // Compute signed concave berm banking along dirt curves ("curvas huecas / peraltadas")
+  let bankCurr = new Float32Array(n);
+  let bankNext = new Float32Array(n);
+
+  if (road.kind === 'dirt' && n >= 4) {
+    const jumps = road.jumpZones ?? [];
+    for (let i = 0; i < n; i++) {
+      const prevIdx = i === 0 ? (isClosed ? n - 2 : 0) : i - 1;
+      const nextIdx = i === n - 1 ? (isClosed ? 1 : n - 1) : i + 1;
+      const pPrev = pts[prevIdx];
+      const pCurr = pts[i];
+      const pNext = pts[nextIdx];
+
+      const v1x = pCurr.x - pPrev.x;
+      const v1z = pCurr.z - pPrev.z;
+      const v2x = pNext.x - pCurr.x;
+      const v2z = pNext.z - pCurr.z;
+      const len1 = Math.hypot(v1x, v1z);
+      const len2 = Math.hypot(v2x, v2z);
+      if (len1 < 0.3 || len2 < 0.3) continue;
+
+      const u1x = v1x / len1;
+      const u1z = v1z / len1;
+      const u2x = v2x / len2;
+      const u2z = v2z / len2;
+
+      const cross = u1x * u2z - u1z * u2x;
+      const dot = clamp(u1x * u2x + u1z * u2z, -1, 1);
+      const signedTurn = Math.atan2(cross, dot);
+      const avgDs = (len1 + len2) * 0.5;
+      const curvature = signedTurn / Math.max(4.5, avgDs);
+
+      // Right turn (cross > 0) needs high wall on Left (-1); Left turn (cross < 0) needs high wall on Right (+1)
+      let targetBank = clamp(-curvature / 0.036, -1, 1);
+      if (Math.abs(targetBank) < 0.14) targetBank = 0;
+
+      // Keep start pad (first 24m) and gap-jump approaches flat horizontally so launches stay straight
+      if (cumDist[i] < 24 || (totalDist > 40 && totalDist - cumDist[i] < 20)) {
+        targetBank = 0;
+      }
+      for (let j = 0; j < jumps.length; j++) {
+        const jmp = jumps[j];
+        if (Math.hypot(pCurr.x - jmp.x, pCurr.z - jmp.z) < 28) {
+          targetBank = 0;
+          break;
+        }
+      }
+      bankCurr[i] = targetBank;
+    }
+
+    // 3 passes of longitudinal blending so berms rise & release smoothly like sculpted dirt bowls
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < n; i++) {
+        const prevIdx = i === 0 ? (isClosed ? n - 2 : 0) : i - 1;
+        const nextIdx = i === n - 1 ? (isClosed ? 1 : n - 1) : i + 1;
+        bankNext[i] = 0.24 * bankCurr[prevIdx] + 0.52 * bankCurr[i] + 0.24 * bankCurr[nextIdx];
+      }
+      if (isClosed) bankNext[n - 1] = bankNext[0];
+      const tmp = bankCurr;
+      bankCurr = bankNext;
+      bankNext = tmp;
+    }
+  }
+
+  const profile: CachedRoadProfile = {
+    grid,
+    heights: curr,
+    bankSigned: bankCurr,
+    cumDist,
+    totalDist,
+  };
+  roadProfileCache.set(road, profile);
+  return profile;
 }
 
 export function sampleSmoothedRoadElevation(
@@ -160,13 +249,13 @@ export function sampleSmoothedRoadElevation(
   segmentIndex: number,
   t: number
 ): number {
-  const heights = getSmoothedRoadHeights(grid, road);
+  const { heights } = getRoadProfile(grid, road);
   const n = heights.length;
   if (n === 0) return 0;
   if (n === 1) return heights[0];
 
   const i = Math.max(0, Math.min(n - 2, segmentIndex));
-  const clampedT = Math.max(0, Math.min(1, t));
+  const clampedT = clamp(t, 0, 1);
   const isClosed =
     n > 3 &&
     Math.hypot(road.points[0].x - road.points[n - 1].x, road.points[0].z - road.points[n - 1].z) < 1.5;
@@ -179,6 +268,250 @@ export function sampleSmoothedRoadElevation(
   return cubicHermite(p0, p1, p2, p3, clampedT);
 }
 
+export function sampleRoadCumDistAndBank(
+  grid: ElevationGrid,
+  road: CityRoad,
+  segmentIndex: number,
+  t: number
+): { accumDist: number; bankSigned: number; totalDist: number } {
+  const { bankSigned, cumDist, totalDist } = getRoadProfile(grid, road);
+  const n = bankSigned.length;
+  if (n === 0) return { accumDist: 0, bankSigned: 0, totalDist: 0 };
+  if (n === 1) return { accumDist: cumDist[0], bankSigned: bankSigned[0], totalDist };
+
+  const i = clamp(segmentIndex, 0, n - 2);
+  const ct = clamp(t, 0, 1);
+  const accumDist = cumDist[i] + (cumDist[i + 1] - cumDist[i]) * ct;
+  const b1 = bankSigned[i];
+  const b2 = bankSigned[i + 1];
+  const bank = b1 + (b2 - b1) * ct;
+  return { accumDist, bankSigned: bank, totalDist };
+}
+
+/**
+ * Evaluates vertical elevation offset (meters) created by an elevated gap jump:
+ * - Takeoff kicker climbs smoothly up to +rampHeight (~2.45m)
+ * - Open ravine pit drops down to pitDepth (~-2.85m)
+ * - Downhill landing catches smoothly from +landingHeight (~1.4m) back to 0m
+ */
+export function evalGapJumpOffset(
+  jumpZones: GapJumpZone[] | undefined,
+  x: number,
+  z: number,
+  includeOuterEmbankment = false
+): {
+  activeJump: GapJumpZone | null;
+  lon: number;
+  absLat: number;
+  deltaY: number;
+  inJumpSpan: boolean;
+  inPitVoid: boolean;
+  inKicker: boolean;
+  kickerSlope: number;
+  blendWeight: number;
+} {
+  if (!jumpZones || jumpZones.length === 0) {
+    return {
+      activeJump: null,
+      lon: 0,
+      absLat: 0,
+      deltaY: 0,
+      inJumpSpan: false,
+      inPitVoid: false,
+      inKicker: false,
+      kickerSlope: 0,
+      blendWeight: 0,
+    };
+  }
+
+  for (let i = 0; i < jumpZones.length; i++) {
+    const jmp = jumpZones[i];
+    const fx = -Math.sin(jmp.heading);
+    const fz = -Math.cos(jmp.heading);
+    const rx = Math.cos(jmp.heading);
+    const rz = -Math.sin(jmp.heading);
+
+    const dx = x - jmp.x;
+    const dz = z - jmp.z;
+    const lon = dx * fx + dz * fz;
+    const lat = dx * rx + dz * rz;
+    const absLat = Math.abs(lat);
+
+    const gapHalf = jmp.gapLength * 0.5;
+    const kickerStart = -gapHalf - jmp.rampLength;
+    const kickerLip = -gapHalf;
+    const landStart = gapHalf;
+    const landEnd = gapHalf + jmp.landingLength;
+
+    if (lon < kickerStart - 3.5 || lon > landEnd + 3.5) continue;
+
+    const deckHalfW = jmp.width * 0.5 + 0.55;
+    const outerMaxW = includeOuterEmbankment ? deckHalfW + 4.4 : deckHalfW + 2.4;
+    if (absLat > outerMaxW) continue;
+
+    let latMask = 1;
+    if (absLat > deckHalfW) {
+      const tLat = (absLat - deckHalfW) / (outerMaxW - deckHalfW);
+      latMask = 1 - tLat * tLat * (3 - 2 * tLat);
+    }
+
+    let rawDelta = 0;
+    let inKicker = false;
+    let kickerSlope = 0;
+    let inPitVoid = false;
+
+    if (lon >= kickerStart && lon <= kickerLip) {
+      inKicker = true;
+      const u = clamp((lon - kickerStart) / jmp.rampLength, 0, 1);
+      rawDelta = jmp.rampHeight * (0.25 * u * u + 0.75 * Math.pow(u, 1.55));
+      kickerSlope =
+        (jmp.rampHeight / jmp.rampLength) * (0.5 * u + 0.75 * 1.55 * Math.pow(Math.max(0.01, u), 0.55));
+    } else if (lon > kickerLip && lon < landStart) {
+      inPitVoid = true;
+      // Sharp canyon cliff transition down into pit floor
+      const distInFromLeft = lon - kickerLip;
+      const distInFromRight = landStart - lon;
+      const wallSpan = 0.72;
+      if (distInFromLeft < wallSpan) {
+        const w = distInFromLeft / wallSpan;
+        const s = w * w * (3 - 2 * w);
+        rawDelta = jmp.rampHeight * (1 - s) + jmp.pitDepth * s;
+      } else if (distInFromRight < wallSpan) {
+        const w = distInFromRight / wallSpan;
+        const s = w * w * (3 - 2 * w);
+        rawDelta = jmp.landingHeight * (1 - s) + jmp.pitDepth * s;
+      } else {
+        rawDelta = jmp.pitDepth;
+      }
+    } else if (lon >= landStart && lon <= landEnd) {
+      const u = clamp((lon - landStart) / jmp.landingLength, 0, 1);
+      const s = u * u * (3 - 2 * u);
+      rawDelta = jmp.landingHeight * (1 - s);
+    }
+
+    let lonMask = 1;
+    if (lon < kickerStart) {
+      const tL = clamp((lon - (kickerStart - 3.5)) / 3.5, 0, 1);
+      lonMask = tL * tL * (3 - 2 * tL);
+    } else if (lon > landEnd) {
+      const tR = clamp(((landEnd + 3.5) - lon) / 3.5, 0, 1);
+      lonMask = tR * tR * (3 - 2 * tR);
+    }
+
+    return {
+      activeJump: jmp,
+      lon,
+      absLat,
+      deltaY: rawDelta * latMask,
+      inJumpSpan: lon >= kickerStart - 2.0 && lon <= landEnd + 2.0,
+      inPitVoid: inPitVoid && absLat <= deckHalfW + 0.6,
+      inKicker: inKicker && absLat <= deckHalfW,
+      kickerSlope,
+      blendWeight: lonMask * latMask,
+    };
+  }
+
+  return {
+    activeJump: null,
+    lon: 0,
+    absLat: 0,
+    deltaY: 0,
+    inJumpSpan: false,
+    inPitVoid: false,
+    inKicker: false,
+    kickerSlope: 0,
+    blendWeight: 0,
+  };
+}
+
+/**
+ * Computes concave hollow berm ("curva hueca") cross-section offset and natural
+ * rustic longitudinal dirt undulations ("whoops") for any lateral coordinate on a dirt road.
+ */
+export function evalDirtProfileOffset(
+  road: CityRoad,
+  grid: ElevationGrid,
+  segmentIndex: number,
+  segmentT: number,
+  signedLat: number,
+  jumpBlendWeight: number
+): { verticalDelta: number; bankSlope: number; bankSigned: number; rusticFactor: number } {
+  if (road.kind !== 'dirt') {
+    return { verticalDelta: 0, bankSlope: 0, bankSigned: 0, rusticFactor: 0 };
+  }
+
+  const { accumDist, bankSigned, totalDist } = sampleRoadCumDistAndBank(grid, road, segmentIndex, segmentT);
+  const halfW = road.width * 0.5;
+  const u = clamp(signedLat / halfW, -2.25, 2.25);
+  const absU = Math.abs(u);
+  const bankAbs = Math.abs(bankSigned);
+
+  // Fade out whoops/berms cleanly on the start pad (first 26m) & around elevated jump ramps
+  const startFade = clamp((accumDist - 12) / 18, 0, 1);
+  const endFade = totalDist > 40 ? clamp((totalDist - accumDist - 8) / 14, 0, 1) : 1;
+  const featureWeight = startFade * endFade * (1 - clamp(jumpBlendWeight, 0, 1));
+
+  // 1. Hollow concave trail dish ("curva hueca") + monotonic outer berm wall rising cleanly up to the 4.3m barrier rim
+  const evalCross = (uSample: number): number => {
+    const aU = Math.abs(uSample);
+    // Concave singletrack dish inside [-1..1] + supportive rim out to barrier line (aU = 1.72 -> 4.30m)
+    const dishDepth = (0.1 + bankAbs * 0.1) * featureWeight;
+    const baseDish =
+      aU <= 1.0
+        ? -dishDepth * (1 - uSample * uSample) + 0.07 * aU * aU * featureWeight
+        : aU <= 1.74
+        ? 0.07 * featureWeight
+        : (() => {
+            const shoulderT = clamp((aU - 1.74) / 0.51, 0, 1);
+            const sOut = shoulderT * shoulderT * (3 - 2 * shoulderT);
+            return 0.07 * featureWeight * (1 - sOut) - 0.16 * sOut;
+          })();
+
+    if (bankAbs < 0.04 || featureWeight <= 0.01) {
+      return baseDish;
+    }
+
+    // Asymmetric parabolic outer wall rising continuously all the way to s = 1.74 (4.35m, under the barrier rim)
+    // so riders NEVER drop off the back side of a berm ridge inside the playable corridor
+    const s = uSample * (bankSigned >= 0 ? 1 : -1); // +1 on OUTSIDE berm wall, -1 on INSIDE apex
+    let bermWall = 0;
+    if (s > -0.55 && s <= 1.76) {
+      const w = clamp((s + 0.55) / 2.29, 0, 1);
+      bermWall = bankAbs * featureWeight * 1.18 * Math.pow(w, 1.62);
+    } else if (s > 1.76) {
+      const tail = clamp(1 - (s - 1.76) / 0.49, 0, 1);
+      bermWall = bankAbs * featureWeight * 1.18 * (tail * tail * (3 - 2 * tail));
+    }
+    return baseDish + bermWall;
+  };
+
+  const verticalCross = evalCross(u);
+  const epsU = 0.06;
+  const slopeU = (evalCross(u + epsU) - evalCross(u - epsU)) / (2 * epsU * halfW);
+
+  // 2. Natural rustic trail rolling whoops & slight uneven earth rhythm (calmed inside steep banked curves)
+  const calmInSteepBerm = 1 - bankAbs * 0.78;
+  const whoopWave =
+    (Math.sin(accumDist * 0.22) * 0.12 +
+      Math.cos(accumDist * 0.54 + 1.1) * 0.065 +
+      Math.sin(accumDist * 1.08) * 0.026) *
+    featureWeight *
+    calmInSteepBerm;
+
+  // Compute rustic dark volcanic / rocky trail section intensity (2 mountain sections)
+  const frac = totalDist > 1 ? accumDist / totalDist : 0;
+  const v1 = Math.max(0, 1 - Math.abs(frac - 0.32) / 0.09);
+  const v2 = Math.max(0, 1 - Math.abs(frac - 0.77) / 0.11);
+  const rusticFactor = clamp(Math.max(v1, v2) * 1.35 + (absU > 0.75 ? 0.18 : 0), 0, 1);
+
+  return {
+    verticalDelta: verticalCross + whoopWave,
+    bankSlope: slopeU,
+    bankSigned: bankSigned * featureWeight,
+    rusticFactor,
+  };
+}
+
 export function findNearestRoad(x: number, z: number, roads: CityRoad[]): NearestRoadResult {
   let bestDistSq = Infinity;
   let bestX = x;
@@ -187,6 +520,8 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
   let bestRoad: CityRoad | null = null;
   let bestSegIdx = 0;
   let bestSegT = 0;
+  let bestNx = 1;
+  let bestNz = 0;
 
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r];
@@ -213,6 +548,7 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
       const distSq = dx * dx + dz * dz;
 
       if (distSq < bestDistSq) {
+        const len = Math.sqrt(abLenSq) || 1;
         bestDistSq = distSq;
         bestX = px;
         bestZ = pz;
@@ -220,12 +556,21 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
         bestRoad = road;
         bestSegIdx = i;
         bestSegT = t;
+        // Right normal of travel direction (abx, abz) in Three.js XZ plane
+        bestNx = -abz / len;
+        bestNz = abx / len;
       }
     }
   }
 
+  const distance = Math.sqrt(bestDistSq);
+  const signedLat = (x - bestX) * bestNx + (z - bestZ) * bestNz;
+
   return {
-    distance: Math.sqrt(bestDistSq),
+    distance,
+    signedLat,
+    normalX: bestNx,
+    normalZ: bestNz,
     point: { x: bestX, z: bestZ },
     heading: bestHeading,
     road: bestRoad,
@@ -235,8 +580,54 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
 }
 
 /**
- * Terrain elevation with leveled roadbeds and smoothly graded shoulder benches so roads
- * never create sharp steps, trenches, or ledges along mountain curves.
+ * Exposes lateral berm slope, curvature sign, and road normal at any world coordinate (x, z).
+ */
+export function sampleDirtBermInfo(
+  grid: ElevationGrid,
+  roads: CityRoad[],
+  x: number,
+  z: number
+): {
+  onBerm: boolean;
+  bankSlope: number;
+  bankSigned: number;
+  roadNormalX: number;
+  roadNormalZ: number;
+  rusticFactor: number;
+} {
+  const nearest = findNearestRoad(x, z, roads);
+  if (!nearest.road || nearest.road.kind !== 'dirt' || nearest.distance > Math.max(nearest.road.width * 0.95, 4.6)) {
+    return {
+      onBerm: false,
+      bankSlope: 0,
+      bankSigned: 0,
+      roadNormalX: 1,
+      roadNormalZ: 0,
+      rusticFactor: 0,
+    };
+  }
+  const jumpEval = evalGapJumpOffset(nearest.road.jumpZones, x, z, false);
+  const prof = evalDirtProfileOffset(
+    nearest.road,
+    grid,
+    nearest.segmentIndex,
+    nearest.segmentT,
+    nearest.signedLat,
+    jumpEval.blendWeight
+  );
+  return {
+    onBerm: Math.abs(prof.bankSigned) > 0.12,
+    bankSlope: prof.bankSlope,
+    bankSigned: prof.bankSigned,
+    roadNormalX: nearest.normalX,
+    roadNormalZ: nearest.normalZ,
+    rusticFactor: prof.rusticFactor,
+  };
+}
+
+/**
+ * Terrain elevation with leveled roadbeds, sculpted concave trail berms, gap jump
+ * canyon excavations, and smoothly graded shoulder benches kept safely beneath the trail ribbon.
  */
 export function sampleBenchTerrainHeight(
   grid: ElevationGrid,
@@ -255,22 +646,42 @@ export function sampleBenchTerrainHeight(
     nearest.segmentT
   );
   const halfW = nearest.road.width * 0.5;
-  const roadClearHalf = halfW + 0.35;
-  const shoulderEdge = halfW + 3.2;
-  const shoulderBenchHalf = nearest.road.kind === 'dirt' ? 5.2 : halfW + 3.8;
+  const roadClearHalf = nearest.road.kind === 'dirt' ? 4.35 : halfW + 0.35;
+  const shoulderEdge = nearest.road.kind === 'dirt' ? 6.0 : halfW + 3.2;
+  const shoulderBenchHalf = nearest.road.kind === 'dirt' ? 6.2 : halfW + 3.8;
   const outerBlendEnd = shoulderBenchHalf + 6.5;
 
   if (nearest.distance >= outerBlendEnd) {
     return rawH;
   }
 
-  let benchTargetY = roadCenterY - 0.08;
+  const jumpEval =
+    nearest.road.kind === 'dirt'
+      ? evalGapJumpOffset(nearest.road.jumpZones, x, z, true)
+      : { deltaY: 0, blendWeight: 0, inJumpSpan: false };
+  const dirtProf =
+    nearest.road.kind === 'dirt'
+      ? evalDirtProfileOffset(
+          nearest.road,
+          grid,
+          nearest.segmentIndex,
+          nearest.segmentT,
+          nearest.signedLat,
+          jumpEval.blendWeight
+        )
+      : { verticalDelta: 0 };
+
+  const sculptedY = roadCenterY + dirtProf.verticalDelta + jumpEval.deltaY;
+
+  // Keep terrain mesh safely ~0.44m underneath the dirt trail ribbon inside the entire +-4.35m corridor
+  // so coarse terrain triangles NEVER poke up through concave curved bowls
+  let benchTargetY = sculptedY - 0.14;
   if (nearest.distance <= roadClearHalf) {
-    benchTargetY = roadCenterY + 0.04;
+    benchTargetY = sculptedY + 0.04;
   } else if (nearest.distance < shoulderEdge) {
     const tEdge = (nearest.distance - roadClearHalf) / (shoulderEdge - roadClearHalf);
     const sEdge = tEdge * tEdge * (3 - 2 * tEdge);
-    benchTargetY = (roadCenterY + 0.04) * (1 - sEdge) + (roadCenterY - 0.08) * sEdge;
+    benchTargetY = (sculptedY + 0.04) * (1 - sEdge) + (sculptedY - 0.14) * sEdge;
   }
 
   if (nearest.distance <= shoulderBenchHalf) {
@@ -283,8 +694,8 @@ export function sampleBenchTerrainHeight(
 }
 
 /**
- * Computes exact driveable ground/road surface height so bike tires rest flush on
- * leveled asphalt, dirt trails, and smoothly graded shoulders without ledges.
+ * Computes exact driveable ground/road surface height across the full riding corridor and outer berm rim
+ * so bike tires and curve barriers sit 100% flush with the visual trail surface.
  */
 export function sampleRideSurfaceHeight(
   grid: ElevationGrid,
@@ -302,19 +713,37 @@ export function sampleRideSurfaceHeight(
     nearest.segmentT
   );
   const halfW = nearest.road.width * 0.5;
-  const flatHalf = halfW + 0.35;
-  const skirtBlendEnd = halfW + 2.8;
+  const flatHalf = nearest.road.kind === 'dirt' ? Math.max(halfW + 0.35, 4.42) : halfW + 0.35;
+  const skirtBlendEnd = nearest.road.kind === 'dirt' ? 6.35 : halfW + 2.8;
   const targetOffset = nearest.road.kind === 'dirt' ? DIRT_SURFACE_OFFSET : ROAD_SURFACE_OFFSET;
 
+  const jumpEval =
+    nearest.road.kind === 'dirt'
+      ? evalGapJumpOffset(nearest.road.jumpZones, x, z, false)
+      : { deltaY: 0, blendWeight: 0 };
+  const dirtProf =
+    nearest.road.kind === 'dirt'
+      ? evalDirtProfileOffset(
+          nearest.road,
+          grid,
+          nearest.segmentIndex,
+          nearest.segmentT,
+          nearest.signedLat,
+          jumpEval.blendWeight
+        )
+      : { verticalDelta: 0 };
+
+  const surfaceH = centerH + targetOffset + dirtProf.verticalDelta + jumpEval.deltaY;
+
   if (nearest.distance <= flatHalf) {
-    return centerH + targetOffset;
+    return surfaceH;
   }
 
   const benchH = sampleBenchTerrainHeight(grid, roads, x, z);
   if (nearest.distance < skirtBlendEnd) {
     const t = (nearest.distance - flatHalf) / (skirtBlendEnd - flatHalf);
     const s = t * t * (3 - 2 * t);
-    return (centerH + targetOffset) * (1 - s) + benchH * s;
+    return surfaceH * (1 - s) + benchH * s;
   }
 
   return benchH;
@@ -395,6 +824,37 @@ export function generateRouteCheckpoints(
   return chosen;
 }
 
+function samplePathPoseAtDistance(
+  path: Point2D[],
+  segLengths: number[],
+  totalLen: number,
+  targetDist: number
+): { x: number; z: number; heading: number } {
+  const clamped = clamp(targetDist, 0, totalLen);
+  let accum = 0;
+  for (let i = 0; i < segLengths.length; i++) {
+    const segLen = segLengths[i];
+    if (accum + segLen >= clamped || i === segLengths.length - 1) {
+      const a = path[i];
+      const b = path[i + 1];
+      const t = segLen > 1e-4 ? clamp((clamped - accum) / segLen, 0, 1) : 0;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        z: a.z + (b.z - a.z) * t,
+        heading: Math.atan2(-(b.x - a.x), -(b.z - a.z)),
+      };
+    }
+    accum += segLen;
+  }
+  const last = path[path.length - 1];
+  const prev = path[path.length - 2];
+  return {
+    x: last.x,
+    z: last.z,
+    heading: Math.atan2(-(last.x - prev.x), -(last.z - prev.z)),
+  };
+}
+
 function samplePathPoseAtFraction(
   path: Point2D[],
   fraction: number
@@ -412,29 +872,108 @@ function samplePathPoseAtFraction(
   if (totalLen < 1e-3) {
     return { x: path[0].x, z: path[0].z, heading: 0 };
   }
-  const targetDist = Math.max(0, Math.min(totalLen, fraction * totalLen));
-  let accum = 0;
-  for (let i = 0; i < segLengths.length; i++) {
-    const segLen = segLengths[i];
-    if (accum + segLen >= targetDist || i === segLengths.length - 1) {
-      const a = path[i];
-      const b = path[i + 1];
-      const t = segLen > 1e-4 ? Math.max(0, Math.min(1, (targetDist - accum) / segLen)) : 0;
-      return {
-        x: a.x + (b.x - a.x) * t,
-        z: a.z + (b.z - a.z) * t,
-        heading: Math.atan2(-(b.x - a.x), -(b.z - a.z)),
-      };
-    }
-    accum += segLen;
+  return samplePathPoseAtDistance(path, segLengths, totalLen, fraction * totalLen);
+}
+
+/**
+ * Generates 2 fair, clearable Elevated Gap Jumps on clean straightways of the circuit.
+ * Each includes a takeoff kicker (+2.45m), open gap ravine (-2.85m), landing downslope (+1.40m -> 0),
+ * and an automatic respawn waypoint ~12m before the kicker base.
+ */
+export function buildCircuitGapJumps(path: Point2D[]): GapJumpZone[] {
+  if (path.length < 8) return [];
+  const segLengths: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const len = Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z);
+    segLengths.push(len);
+    totalLen += len;
   }
-  const last = path[path.length - 1];
-  const prev = path[path.length - 2];
-  return {
-    x: last.x,
-    z: last.z,
-    heading: Math.atan2(-(last.x - prev.x), -(last.z - prev.z)),
-  };
+  if (totalLen < 350) return [];
+
+  const specs = [
+    {
+      id: 'gap-jump-1',
+      label: 'Salto Cresta Mirador',
+      targetFraction: 0.058,
+      rampLength: 11.5,
+      gapLength: 7.8,
+      landingLength: 12.0,
+      rampHeight: 2.45,
+      landingHeight: 1.4,
+      pitDepth: -2.85,
+      minSpeedMs: 11.5,
+    },
+    {
+      id: 'gap-jump-2',
+      label: 'Gran Salto Terraza Baja',
+      targetFraction: 0.545,
+      rampLength: 11.5,
+      gapLength: 8.2,
+      landingLength: 12.5,
+      rampHeight: 2.55,
+      landingHeight: 1.42,
+      pitDepth: -2.95,
+      minSpeedMs: 11.8,
+    },
+  ];
+
+  const jumps: GapJumpZone[] = [];
+
+  for (const spec of specs) {
+    // Search +/- 2.5% around target fraction for the straightest 36m span
+    let bestFrac = spec.targetFraction;
+    let lowestBend = Infinity;
+    for (let f = spec.targetFraction - 0.025; f <= spec.targetFraction + 0.025; f += 0.004) {
+      const dist = f * totalLen;
+      const pBack = samplePathPoseAtDistance(path, segLengths, totalLen, dist - 18);
+      const pMid = samplePathPoseAtDistance(path, segLengths, totalLen, dist);
+      const pFwd = samplePathPoseAtDistance(path, segLengths, totalLen, dist + 18);
+      let d1 = pMid.heading - pBack.heading;
+      while (d1 > Math.PI) d1 -= Math.PI * 2;
+      while (d1 < -Math.PI) d1 += Math.PI * 2;
+      let d2 = pFwd.heading - pMid.heading;
+      while (d2 > Math.PI) d2 -= Math.PI * 2;
+      while (d2 < -Math.PI) d2 += Math.PI * 2;
+      const bend = Math.abs(d1) + Math.abs(d2);
+      if (bend < lowestBend) {
+        lowestBend = bend;
+        bestFrac = f;
+      }
+    }
+
+    const centerDist = bestFrac * totalLen;
+    const centerPose = samplePathPoseAtDistance(path, segLengths, totalLen, centerDist);
+    // Respawn 12 meters BEFORE kicker entrance (~27.5m behind gap center) so player can rebuild full speed
+    const preKickerOffset = spec.gapLength * 0.5 + spec.rampLength + 12.0;
+    const respawnPose = samplePathPoseAtDistance(
+      path,
+      segLengths,
+      totalLen,
+      Math.max(24, centerDist - preKickerOffset)
+    );
+
+    jumps.push({
+      id: spec.id,
+      label: spec.label,
+      x: centerPose.x,
+      z: centerPose.z,
+      heading: centerPose.heading,
+      width: 5.0,
+      rampLength: spec.rampLength,
+      gapLength: spec.gapLength,
+      landingLength: spec.landingLength,
+      rampHeight: spec.rampHeight,
+      landingHeight: spec.landingHeight,
+      pitDepth: spec.pitDepth,
+      minSpeedMs: spec.minSpeedMs,
+      respawnX: respawnPose.x,
+      respawnZ: respawnPose.z,
+      respawnHeading: respawnPose.heading,
+    });
+  }
+
+  return jumps;
 }
 
 export function buildCircuitHazards(path: Point2D[]): TerrainHazardZone[] {

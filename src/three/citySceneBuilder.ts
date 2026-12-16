@@ -4,7 +4,10 @@ import type { CityRoad, CityWorldData, Point2D } from '../types/city';
 import {
   DIRT_SURFACE_OFFSET,
   ROAD_SURFACE_OFFSET,
+  evalDirtProfileOffset,
+  evalGapJumpOffset,
   sampleBenchTerrainHeight,
+  sampleDirtBermInfo,
   sampleGroundHeight,
   sampleRideSurfaceHeight,
   sampleSmoothedRoadElevation,
@@ -56,19 +59,21 @@ function minDistToPointsPolyline(x: number, z: number, pts: Point2D[]): number {
 
 function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): THREE.Mesh {
   const totalSize = 1120;
-  const segs = 380;
+  const segs = 420;
   const geo = new THREE.PlaneGeometry(totalSize, totalSize, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
   const tmpColor = new THREE.Color();
-  // Realistic Felipe Acosta / Miranda mountain palette: dry olive grass, chaparral scrub, reddish clay & exposed earth cuts
+  // Realistic Felipe Acosta / Miranda mountain palette: dry olive grass, chaparral scrub, reddish clay, rustic volcanic gravel
   const scrubDark = new THREE.Color('#3c522c');
   const grassOlive = new THREE.Color('#64723c');
   const soilWarm = new THREE.Color('#7d6348');
   const earthTerracotta = new THREE.Color('#8f6848');
   const rockOchre = new THREE.Color('#775a45');
+  const volcanicBasalt = new THREE.Color('#3d3e42');
+  const pitAbyssClay = new THREE.Color('#4d382a');
   const parkGreen = new THREE.Color('#426133');
   const waterDeep = new THREE.Color('#1f6e8c');
 
@@ -88,7 +93,7 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
     const gradZ = (hPz - hMz) * 0.1;
     const slope = Math.hypot(gradX, gradZ);
 
-    // Leveled roadbed & flat shoulder benches inside playable bounds, steep mountains outside
+    // Leveled roadbed, concave berm benches & excavated jump ravines inside playable bounds
     let y = sampleBenchTerrainHeight(city.elevation, city.roads, x, z);
 
     // Beyond playable radius, gently roll hills down or blend into valley horizon
@@ -151,7 +156,7 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
       }
     }
 
-    // Road shoulders naturally expose warm dusty earth right under the feathered dirt edges
+    // Road shoulders expose warm dusty earth, darker volcanic mineral scree, and dark ravine pit clay
     if (!isWater && dist <= city.worldRadius + 40) {
       let minRoadDist = Infinity;
       for (let r = 0; r < city.roads.length; r++) {
@@ -161,6 +166,16 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
       if (minRoadDist < 10.5) {
         const shoulderMix = Math.max(0, 1 - minRoadDist / 10.5);
         tmpColor.lerp(soilWarm, shoulderMix * 0.72);
+        const bermInfo = sampleDirtBermInfo(city.elevation, city.roads, x, z);
+        if (bermInfo.rusticFactor > 0.15) {
+          tmpColor.lerp(volcanicBasalt, Math.min(0.82, bermInfo.rusticFactor * 0.78 * shoulderMix));
+        }
+      }
+      const jumpEval = evalGapJumpOffset(city.jumpZones, x, z, true);
+      if (jumpEval.inPitVoid) {
+        tmpColor.lerp(pitAbyssClay, 0.85);
+      } else if (jumpEval.inJumpSpan) {
+        tmpColor.lerp(earthTerracotta, 0.55 * jumpEval.blendWeight);
       }
     }
 
@@ -236,8 +251,8 @@ function buildRoadRibbonGeometry(
   const points = road.points;
   const width = road.width;
   const isDirt = road.kind === 'dirt';
-  const stepLen = isDirt ? 1.7 : 2.6;
-  // Subdivide road segments smoothly so dirt curves and feathered terrain transitions remain completely organic
+  const stepLen = isDirt ? 0.92 : 2.6;
+  // Subdivide dirt roads finely so concave berm walls ("curvas huecas") & jump kickers remain silky smooth
   const dense: Array<{ x: number; z: number; segIdx: number; segT: number }> = [];
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
@@ -268,10 +283,12 @@ function buildRoadRibbonGeometry(
 
   const halfW = width / 2;
   const innerW = isDirt ? halfW + 0.15 : halfW;
-  const baseSkirtOut = isDirt ? halfW + 1.95 : halfW + 0.58;
+  const baseSkirtOut = isDirt ? halfW + 2.85 : halfW + 0.58;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const colors: number[] = [];
   const indices: number[] = [];
+  const colsPerRow = isDirt ? 13 : 4;
 
   let accumDist = 0;
   for (let i = 0; i < dense.length; i++) {
@@ -285,49 +302,85 @@ function buildRoadRibbonGeometry(
     const dx = next.x - prev.x;
     const dz = next.z - prev.z;
     const len = Math.hypot(dx, dz) || 1;
+    // Right normal of travel direction (dx, dz)
     const nx = -dz / len;
     const nz = dx / len;
-
-    // Gentle organic undulation on outer dirt edges so track never looks like a straight ruler
-    const wobbleL = isDirt
-      ? Math.sin(accumDist * 0.42 + 0.7) * 0.26 + Math.cos(accumDist * 1.09) * 0.13
-      : 0;
-    const wobbleR = isDirt
-      ? Math.cos(accumDist * 0.39 - 0.5) * 0.26 + Math.sin(accumDist * 1.17) * 0.13
-      : 0;
-
-    const lsx = curr.x + nx * (baseSkirtOut + wobbleL);
-    const lsz = curr.z + nz * (baseSkirtOut + wobbleL);
-    const lx = curr.x + nx * innerW;
-    const lz = curr.z + nz * innerW;
-    const rx = curr.x - nx * innerW;
-    const rz = curr.z - nz * innerW;
-    const rsx = curr.x - nx * (baseSkirtOut + wobbleR);
-    const rsz = curr.z - nz * (baseSkirtOut + wobbleR);
-
-    // Smoothed road deck + soft terrain-hugging shoulder skirt for dirt trails
-    const cy = sampleSmoothedRoadElevation(elevation, road, curr.segIdx, curr.segT) + yOffset;
-    const ly = cy;
-    const ry = cy;
-    const lsy = isDirt ? cy - 0.46 : cy - 0.52;
-    const rsy = isDirt ? cy - 0.46 : cy - 0.52;
-
-    // 4 vertices per cross section: LeftFeather -> LeftTrack -> RightTrack -> RightFeather
-    positions.push(
-      lsx, lsy, lsz,
-      lx, ly, lz,
-      rx, ry, rz,
-      rsx, rsy, rsz
-    );
     const vCoord = accumDist / 12;
+    const centerY = sampleSmoothedRoadElevation(elevation, road, curr.segIdx, curr.segT) + yOffset;
+
     if (isDirt) {
-      uvs.push(
-        0.0, vCoord,
-        0.18, vCoord,
-        0.82, vCoord,
-        1.0, vCoord
-      );
+      // Gentle organic undulation ONLY on outer verge skirts beyond barriers; inside +-4.32m stays exact
+      const wobbleL = Math.sin(accumDist * 0.42 + 0.7) * 0.24 + Math.cos(accumDist * 1.09) * 0.12;
+      const wobbleR = Math.cos(accumDist * 0.39 - 0.5) * 0.24 + Math.sin(accumDist * 1.17) * 0.12;
+      // 13 lateral columns covering Left Skirt (-5.35m) -> Berm Wall / Track (-4.32m..+4.32m) -> Right Skirt (+5.35m)
+      const latOffsets = [
+        -(baseSkirtOut + wobbleL),
+        -4.32,
+        -3.5,
+        -2.65,
+        -1.8,
+        -0.9,
+        0,
+        0.9,
+        1.8,
+        2.65,
+        3.5,
+        4.32,
+        baseSkirtOut + wobbleR,
+      ];
+      // Columns 1..11 map inside [0.17..0.83] where dirtMap alpha = 1.0 (zero soft holes inside riding bowl)
+      const uCoords = [0.0, 0.17, 0.23, 0.3, 0.37, 0.435, 0.5, 0.565, 0.63, 0.7, 0.77, 0.83, 1.0];
+
+      for (let c = 0; c < latOffsets.length; c++) {
+        const lat = latOffsets[c];
+        const wx = curr.x + nx * lat;
+        const wz = curr.z + nz * lat;
+        const jumpEval = evalGapJumpOffset(road.jumpZones, wx, wz, false);
+        const prof = evalDirtProfileOffset(
+          road,
+          elevation,
+          curr.segIdx,
+          curr.segT,
+          lat,
+          jumpEval.blendWeight
+        );
+
+        let vy = centerY + prof.verticalDelta + jumpEval.deltaY;
+        if (c === 0 || c === latOffsets.length - 1) {
+          vy -= 0.56;
+        }
+        positions.push(wx, vy, wz);
+        uvs.push(uCoords[c], vCoord);
+
+        // Enhanced concave bowl contrast: deeper groove in trough, sunlit clay highlight climbing berm wall
+        const grooveAO = Math.abs(lat) < 1.3 ? -0.07 : 0;
+        const wallLiftShade = Math.max(-0.1, Math.min(0.22, prof.verticalDelta * 0.17 + grooveAO));
+        const rDark = 1.0 - prof.rusticFactor * 0.44;
+        const gDark = 1.0 - prof.rusticFactor * 0.42;
+        const bDark = 1.0 - prof.rusticFactor * 0.38;
+        const pitShade = jumpEval.inPitVoid ? 0.56 : 1.0;
+        colors.push(
+          Math.max(0.25, Math.min(1.16, (0.95 + wallLiftShade) * rDark * pitShade)),
+          Math.max(0.25, Math.min(1.12, (0.92 + wallLiftShade * 0.9) * gDark * pitShade)),
+          Math.max(0.25, Math.min(1.08, (0.88 + wallLiftShade * 0.78) * bDark * pitShade))
+        );
+      }
     } else {
+      const lsx = curr.x - nx * baseSkirtOut;
+      const lsz = curr.z - nz * baseSkirtOut;
+      const lx = curr.x - nx * innerW;
+      const lz = curr.z - nz * innerW;
+      const rx = curr.x + nx * innerW;
+      const rz = curr.z + nz * innerW;
+      const rsx = curr.x + nx * baseSkirtOut;
+      const rsz = curr.z + nz * baseSkirtOut;
+
+      positions.push(
+        lsx, centerY - 0.52, lsz,
+        lx, centerY, lz,
+        rx, centerY, rz,
+        rsx, centerY - 0.52, rsz
+      );
       uvs.push(
         0.01, vCoord,
         0.03, vCoord,
@@ -337,11 +390,11 @@ function buildRoadRibbonGeometry(
     }
 
     if (i < dense.length - 1) {
-      const b0 = i * 4;
-      const b1 = (i + 1) * 4;
-      for (let q = 0; q < 3; q++) {
-        indices.push(b0 + q, b1 + q, b0 + q + 1);
-        indices.push(b0 + q + 1, b1 + q, b1 + q + 1);
+      const b0 = i * colsPerRow;
+      const b1 = (i + 1) * colsPerRow;
+      for (let q = 0; q < colsPerRow - 1; q++) {
+        indices.push(b0 + q, b0 + q + 1, b1 + q);
+        indices.push(b0 + q + 1, b1 + q + 1, b1 + q);
       }
     }
   }
@@ -349,6 +402,9 @@ function buildRoadRibbonGeometry(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  if (isDirt) {
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  }
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -446,15 +502,17 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
       const mat = new THREE.MeshStandardMaterial({
         map: textures.dirtMap,
         normalMap: textures.dirtNormalMap,
-        normalScale: new THREE.Vector2(1.7, 1.7),
+        normalScale: new THREE.Vector2(1.75, 1.75),
         roughnessMap: textures.dirtRoughnessMap,
         roughness: 0.96,
         metalness: 0.01,
+        vertexColors: true,
         transparent: true,
-        depthWrite: false,
+        alphaTest: 0.08,
+        depthWrite: true,
         polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const mesh = new THREE.Mesh(merged, mat);
       mesh.receiveShadow = true;
@@ -1026,13 +1084,18 @@ function buildTracksideGrassTufts(
       const bz = a.z + dz * t;
       for (const side of [-1, 1]) {
         const seed = Math.abs(Math.sin(bx * 0.37 + bz * 0.29 + side * 2.3));
-        const offset = CORRIDOR_HALF_WIDTH - 0.55 + seed * 3.45;
+        const offset = CORRIDOR_HALF_WIDTH + 0.1 + seed * 3.45;
         const gx = bx + nx * offset * side;
         const gz = bz + nz * offset * side;
-        const gy = sampleBenchTerrainHeight(city.elevation, city.roads, gx, gz);
+        const jumpHit = evalGapJumpOffset(city.jumpZones, gx, gz, false);
+        if (jumpHit.inPitVoid) continue;
+        const gy = Math.max(
+          sampleBenchTerrainHeight(city.elevation, city.roads, gx, gz),
+          sampleRideSurfaceHeight(city.elevation, city.roads, gx, gz)
+        );
         tufts.push({
           x: gx,
-          y: gy - 0.03,
+          y: gy - 0.04,
           z: gz,
           yaw: seed * Math.PI * 2,
           scale: 0.7 + seed * 0.75,
@@ -1252,36 +1315,40 @@ function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
   if (!path || path.length < 2) return [];
 
   const waters = city.areas.filter((a) => a.kind === 'water');
-  const rocks: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number; tone: number }> = [];
+  const rocks: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number; tone: number; rustic: number }> = [];
 
-  for (let i = 0; i < path.length - 1 && rocks.length < 110; i++) {
+  for (let i = 0; i < path.length - 1 && rocks.length < 210; i++) {
     const a = path[i];
     const b = path[i + 1];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz);
-    if (len < 3) continue;
+    if (len < 2.2) continue;
     const nx = -dz / len;
     const nz = dx / len;
 
     for (const side of [-1, 1]) {
       const seed = Math.abs(Math.sin(a.x * 0.31 + a.z * 0.47 + side * 1.9));
-      if (seed < 0.45) continue;
-      const offset = CORRIDOR_HALF_WIDTH + 2.6 + seed * 10.5;
+      if (seed < 0.28) continue;
+      const offset = CORRIDOR_HALF_WIDTH + 0.85 + seed * 7.5;
       const rx = (a.x + b.x) * 0.5 + nx * offset * side;
       const rz = (a.z + b.z) * 0.5 + nz * offset * side;
       if (!isSpotClearForNature(rx, rz, city, waters)) continue;
+      const jHit = evalGapJumpOffset(city.jumpZones, rx, rz, false);
+      if (jHit.inJumpSpan && jHit.absLat < 3.4) continue;
 
+      const bermInfo = sampleDirtBermInfo(city.elevation, city.roads, rx, rz);
       const ry = sampleBenchTerrainHeight(city.elevation, city.roads, rx, rz);
       rocks.push({
         x: rx,
-        y: ry - 0.18,
+        y: ry - 0.16,
         z: rz,
         sx: 0.65 + seed * 1.25,
         sy: 0.42 + ((seed * 3.7) % 1) * 0.72,
         sz: 0.65 + ((seed * 7.1) % 1) * 1.15,
         yaw: seed * Math.PI * 2,
         tone: seed,
+        rustic: bermInfo.rusticFactor,
       });
     }
   }
@@ -1310,10 +1377,11 @@ function buildTerrainRocks(city: CityWorldData): THREE.Object3D[] {
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
 
+    const darkMin = 1 - r.rustic * 0.36;
     color.setRGB(
-      0.42 + r.tone * 0.14,
-      0.39 + r.tone * 0.12,
-      0.35 + r.tone * 0.1
+      (0.42 + r.tone * 0.14) * darkMin,
+      (0.39 + r.tone * 0.12) * darkMin,
+      (0.35 + r.tone * 0.1) * darkMin
     );
     inst.setColorAt(i, color);
   }
@@ -1967,6 +2035,296 @@ function buildTerrainHazards(
   return { objects, textures: outTextures };
 }
 
+function createJumpDeckChevronTexture(isTakeoff: boolean, anisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Semi-transparent earthy dirt strip tinted with weathered amber/emerald chevron spray-paint lines
+  const stripeColor = isTakeoff ? 'rgba(251, 146, 60, 0.78)' : 'rgba(52, 211, 153, 0.62)';
+  const outlineColor = 'rgba(15, 23, 42, 0.45)';
+  for (let row = 0; row < 3; row++) {
+    const cy = 54 + row * 74;
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(46, cy + 28);
+    ctx.lineTo(128, cy - 22);
+    ctx.lineTo(210, cy + 28);
+    ctx.stroke();
+
+    ctx.strokeStyle = stripeColor;
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(46, cy + 28);
+    ctx.lineTo(128, cy - 22);
+    ctx.lineTo(210, cy + 28);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, anisotropy);
+  return tex;
+}
+
+function buildGapJumpStructures(
+  city: CityWorldData,
+  textures: ProceduralTextureSet
+): { objects: THREE.Object3D[]; textures: THREE.Texture[] } {
+  const jumps = city.jumpZones ?? [];
+  if (jumps.length === 0) return { objects: [], textures: [] };
+
+  const anisotropy = textures.dirtMap.anisotropy || 1;
+  const takeoffTex = createJumpDeckChevronTexture(true, anisotropy);
+  const landTex = createJumpDeckChevronTexture(false, anisotropy);
+  const outTextures: THREE.Texture[] = [takeoffTex, landTex];
+
+  const timberMat = new THREE.MeshStandardMaterial({
+    map: textures.barkMap,
+    color: 0x7c5c3e,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
+  const plankMat = new THREE.MeshStandardMaterial({
+    map: textures.barkMap,
+    color: 0x9b744d,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const pitRockMat = new THREE.MeshStandardMaterial({
+    map: textures.rockMap,
+    normalMap: textures.rockNormalMap,
+    color: 0x5c4c3f,
+    roughness: 0.94,
+    metalness: 0.03,
+  });
+  const hazardOrangeMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xc2410c,
+    emissiveIntensity: 0.28,
+    roughness: 0.45,
+  });
+  const hazardWhiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.45,
+  });
+  const takeoffDecalMat = new THREE.MeshStandardMaterial({
+    map: takeoffTex,
+    transparent: true,
+    depthWrite: false,
+    roughness: 0.86,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+  });
+  const landDecalMat = new THREE.MeshStandardMaterial({
+    map: landTex,
+    transparent: true,
+    depthWrite: false,
+    roughness: 0.86,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+  });
+
+  const dirtRoad = city.roads.find((r) => r.kind === 'dirt') ?? city.roads[0];
+  const objects: THREE.Object3D[] = [];
+
+  for (const jmp of jumps) {
+    const g = new THREE.Group();
+    const baseSurfaceY = sampleRideSurfaceHeight(
+      city.elevation,
+      dirtRoad ? [dirtRoad] : city.roads,
+      jmp.x - (-Math.sin(jmp.heading)) * (jmp.gapLength * 0.5 + jmp.rampLength + 4),
+      jmp.z - (-Math.cos(jmp.heading)) * (jmp.gapLength * 0.5 + jmp.rampLength + 4)
+    );
+    // Re-evaluate precise smoothed centerline Y at jump pit center
+    const centerGroundY = dirtRoad
+      ? (() => {
+          // Estimate base center Y at jump midpoint from pre-ramp & post-land terrain anchors
+          const fx = -Math.sin(jmp.heading);
+          const fz = -Math.cos(jmp.heading);
+          const preDist = jmp.gapLength * 0.5 + jmp.rampLength + 2.5;
+          const postDist = jmp.gapLength * 0.5 + jmp.landingLength + 2.5;
+          const yPre = sampleRideSurfaceHeight(
+            city.elevation,
+            city.roads,
+            jmp.x - fx * preDist,
+            jmp.z - fz * preDist
+          );
+          const yPost = sampleRideSurfaceHeight(
+            city.elevation,
+            city.roads,
+            jmp.x + fx * postDist,
+            jmp.z + fz * postDist
+          );
+          return (yPre + yPost) * 0.5;
+        })()
+      : baseSurfaceY;
+
+    g.position.set(jmp.x, centerGroundY, jmp.z);
+    g.rotation.y = jmp.heading;
+
+    const halfW = jmp.width * 0.5;
+    const gapHalf = jmp.gapLength * 0.5;
+
+    // Note: in local group space, -Z is forward (+lon), so takeoff lip is at z = +gapHalf, landing lip is at z = -gapHalf
+    // 1. Vertical timber & rock abutment wall under Takeoff Lip (z = +gapHalf)
+    const wallH = jmp.rampHeight - jmp.pitDepth;
+    const takeoffFaceWall = new THREE.Mesh(
+      new THREE.BoxGeometry(jmp.width + 0.5, wallH, 0.55),
+      plankMat
+    );
+    takeoffFaceWall.position.set(0, jmp.pitDepth + wallH * 0.5 - 0.04, gapHalf + 0.25);
+    takeoffFaceWall.castShadow = true;
+    takeoffFaceWall.receiveShadow = true;
+    g.add(takeoffFaceWall);
+
+    // 2. Vertical timber & rock abutment wall under Landing Lip (z = -gapHalf)
+    const landWallH = jmp.landingHeight - jmp.pitDepth;
+    const landingFaceWall = new THREE.Mesh(
+      new THREE.BoxGeometry(jmp.width + 0.5, landWallH, 0.55),
+      plankMat
+    );
+    landingFaceWall.position.set(0, jmp.pitDepth + landWallH * 0.5 - 0.04, -gapHalf - 0.25);
+    landingFaceWall.castShadow = true;
+    landingFaceWall.receiveShadow = true;
+    g.add(landingFaceWall);
+
+    // 3. Heavy timber bridge support bents + side log rails along Kicker & Landing
+    const postGeo = new THREE.CylinderGeometry(0.14, 0.17, 1, 7);
+    for (const side of [-1, 1]) {
+      const rx = side * (halfW + 0.16);
+      // Tall lip support posts
+      for (const zPos of [gapHalf + 0.45, gapHalf + 3.8, gapHalf + 7.2]) {
+        const u = Math.max(0, Math.min(1, (gapHalf + jmp.rampLength - zPos) / jmp.rampLength));
+        const topY = jmp.rampHeight * (0.25 * u * u + 0.75 * Math.pow(u, 1.55));
+        const postH = topY - jmp.pitDepth * 0.65 + 0.25;
+        const post = new THREE.Mesh(postGeo, timberMat);
+        post.scale.set(1, postH, 1);
+        post.position.set(rx, jmp.pitDepth * 0.65 + postH * 0.5 - 0.1, zPos);
+        post.castShadow = true;
+        g.add(post);
+      }
+
+      // Landing support posts
+      for (const zPos of [-gapHalf - 0.45, -gapHalf - 4.4]) {
+        const u = Math.max(0, Math.min(1, (-zPos - gapHalf) / jmp.landingLength));
+        const s = u * u * (3 - 2 * u);
+        const topY = jmp.landingHeight * (1 - s);
+        const postH = topY - jmp.pitDepth * 0.65 + 0.25;
+        const post = new THREE.Mesh(postGeo, timberMat);
+        post.scale.set(1, postH, 1);
+        post.position.set(rx, jmp.pitDepth * 0.65 + postH * 0.5 - 0.1, zPos);
+        post.castShadow = true;
+        g.add(post);
+      }
+
+      // Timber side curb logs along top edges of kicker lip
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.13, jmp.rampLength * 0.85, 7),
+        timberMat
+      );
+      beam.rotation.x = Math.PI * 0.5 - Math.atan2(jmp.rampHeight, jmp.rampLength);
+      beam.position.set(rx, jmp.rampHeight * 0.52 + 0.08, gapHalf + jmp.rampLength * 0.48);
+      beam.castShadow = true;
+      g.add(beam);
+
+      // Orange-White high-visibility hazard bollards marking the open ravine lip
+      for (const lipZ of [gapHalf + 0.1, -gapHalf - 0.1]) {
+        const baseLipY = lipZ > 0 ? jmp.rampHeight : jmp.landingHeight;
+        const bollard = new THREE.Group();
+        bollard.position.set(side * (halfW + 0.35), baseLipY, lipZ);
+        const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.65, 8), hazardOrangeMat);
+        lower.position.y = 0.325;
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.24, 8), hazardWhiteMat);
+        cap.position.y = 0.77;
+        const topTip = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 0.18, 8), hazardOrangeMat);
+        topTip.position.y = 0.98;
+        bollard.add(lower, cap, topTip);
+        g.add(bollard);
+      }
+    }
+
+    // Horizontal timber header beams on takeoff and landing lips
+    const takeoffLipBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(jmp.width + 0.65, 0.22, 0.28),
+      timberMat
+    );
+    takeoffLipBeam.position.set(0, jmp.rampHeight - 0.06, gapHalf + 0.08);
+    takeoffLipBeam.castShadow = true;
+    g.add(takeoffLipBeam);
+
+    const landingLipBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(jmp.width + 0.65, 0.22, 0.28),
+      timberMat
+    );
+    landingLipBeam.position.set(0, jmp.landingHeight - 0.06, -gapHalf - 0.08);
+    landingLipBeam.castShadow = true;
+    g.add(landingLipBeam);
+
+    // 4. Conformed sprayed chevron strips right on top of Takeoff Lip and Landing Catcher
+    const buildRampOverlay = (zStart: number, zEnd: number, mat: THREE.Material) => {
+      const segs = 10;
+      const posArr: number[] = [];
+      const uvArr: number[] = [];
+      const idxArr: number[] = [];
+      const wHalf = jmp.width * 0.42;
+      for (let i = 0; i <= segs; i++) {
+        const frac = i / segs;
+        const lz = zStart + (zEnd - zStart) * frac;
+        const lon = -lz;
+        const wxL = jmp.x + Math.cos(jmp.heading) * -wHalf - Math.sin(jmp.heading) * lon;
+        const wzL = jmp.z - Math.sin(jmp.heading) * -wHalf - Math.cos(jmp.heading) * lon;
+        const wxR = jmp.x + Math.cos(jmp.heading) * wHalf - Math.sin(jmp.heading) * lon;
+        const wzR = jmp.z - Math.sin(jmp.heading) * wHalf - Math.cos(jmp.heading) * lon;
+        const wyL = sampleRideSurfaceHeight(city.elevation, city.roads, wxL, wzL) - centerGroundY + 0.045;
+        const wyR = sampleRideSurfaceHeight(city.elevation, city.roads, wxR, wzR) - centerGroundY + 0.045;
+        posArr.push(-wHalf, wyL, lz, wHalf, wyR, lz);
+        uvArr.push(0, frac, 1, frac);
+        if (i < segs) {
+          const b = i * 2;
+          idxArr.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      geo.setIndex(idxArr);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 3;
+      g.add(mesh);
+    };
+
+    buildRampOverlay(gapHalf + 6.2, gapHalf + 0.25, takeoffDecalMat);
+    buildRampOverlay(-gapHalf - 0.3, -gapHalf - 6.8, landDecalMat);
+
+    // 5. Rugged rocks scattered along the deep pit canyon floor
+    const pitRockGeo = createSculptedRockGeometry(0.48, 2.7);
+    for (let r = 0; r < 10; r++) {
+      const u = (r / 9) * 2 - 1;
+      const rx = u * (halfW * 0.85);
+      const rz = Math.sin(r * 2.1) * (gapHalf * 0.55);
+      const rk = new THREE.Mesh(pitRockGeo, pitRockMat);
+      rk.position.set(rx, jmp.pitDepth + 0.05, rz);
+      rk.scale.set(1.1 + (r % 3) * 0.35, 0.65 + (r % 2) * 0.3, 1.0 + ((r + 1) % 3) * 0.3);
+      rk.rotation.set(0.2, r * 1.1, 0.15);
+      rk.receiveShadow = true;
+      g.add(rk);
+    }
+
+    objects.push(g);
+  }
+
+  return { objects, textures: outTextures };
+}
+
 export function buildCityScene(
   city: CityWorldData,
   textures: ProceduralTextureSet
@@ -2019,6 +2377,14 @@ export function buildCityScene(
     group.add(haz);
   }
 
+  const { objects: jumpObjects, textures: jumpTextures } = buildGapJumpStructures(
+    city,
+    textures
+  );
+  for (const jmp of jumpObjects) {
+    group.add(jmp);
+  }
+
   const checkpointMeshes = buildCheckpoints(city);
   for (const cp of checkpointMeshes) {
     group.add(cp);
@@ -2030,6 +2396,7 @@ export function buildCityScene(
     dispose: () => {
       signTextures.forEach((t) => t.dispose());
       hazardTextures.forEach((t) => t.dispose());
+      jumpTextures.forEach((t) => t.dispose());
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();

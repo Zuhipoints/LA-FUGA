@@ -1006,6 +1006,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           st.washoutMeter = 0;
           st.crashTimer = 0;
           st.crashReason = null;
+          st.respawnTarget = null;
           st.jumpHeight = 0;
           st.jumpVel = 0;
           st.spin360Timer = 0;
@@ -2037,14 +2038,15 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       }
 
       // Move directional sun shadow box & sky dome with rider for crisp citywide shadows and clouds
+      const riderWorldY = st.y + st.jumpHeight;
       const sunPreset = LIGHTING_PRESETS[timeOfDayRef.current];
       refs.skyDome.update(elapsed, st.x, st.z, timeOfDayRef.current);
       refs.sunLight.position.set(
         st.x + sunPreset.sunPos[0],
-        st.y + sunPreset.sunPos[1],
+        riderWorldY + sunPreset.sunPos[1],
         st.z + sunPreset.sunPos[2]
       );
-      refs.sunLight.target.position.set(st.x, st.y, st.z);
+      refs.sunLight.target.position.set(st.x, riderWorldY, st.z);
 
       // Silky Camera Choreography
       const camMode = cameraModeRef.current;
@@ -2125,17 +2127,17 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           sampleBenchTerrainHeight(currentCity.elevation, currentCity.roads, camX, camZ),
           midY
         );
-        _camTargetPos.set(camX, Math.max(st.y + 4.8, groundAtCam + 2.2), camZ);
+        _camTargetPos.set(camX, Math.max(riderWorldY + 4.8, groundAtCam + 2.2), camZ);
         camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 4.5, dt);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, 4.5, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 4.5, dt);
         camera.position.y = Math.max(camera.position.y, groundAtCam + 1.4);
-        _camLookAt.set(st.x, st.y + 1.3, st.z);
+        _camLookAt.set(st.x, riderWorldY + 1.3, st.z);
         camera.lookAt(_camLookAt);
       } else {
-        // Hill-Adaptive Chase Camera with ray-sampled hillside clearance so terrain never occludes the rider
+        // Hill-Adaptive Chase Camera tracking airborne height over jumps + hillside clearance
         const pitchSin = Math.sin(st.pitchAngle);
-        const chaseDist = 5.4 + Math.min(2.2, speedKmh * 0.032);
+        const chaseDist = 5.4 + Math.min(2.2, speedKmh * 0.032) + Math.min(1.6, st.jumpHeight * 0.35);
         const baseHeight = 2.65 + Math.min(0.75, speedKmh * 0.012);
         const hillHeightBoost = pitchSin > 0 ? pitchSin * 1.9 : pitchSin * 0.85;
         const rawCamX = st.x - forwardX * chaseDist;
@@ -2153,21 +2155,24 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         for (const t of [0.35, 0.65, 0.85, 1.0]) {
           const sx = st.x + (rawCamX - st.x) * t;
           const sz = st.z + (rawCamZ - st.z) * t;
-          const h = sampleBenchTerrainHeight(currentCity.elevation, currentCity.roads, sx, sz);
+          const h = Math.max(
+            sampleRideSurfaceHeight(currentCity.elevation, currentCity.roads, sx, sz),
+            sampleBenchTerrainHeight(currentCity.elevation, currentCity.roads, sx, sz)
+          );
           if (h > maxRayTerrainY) maxRayTerrainY = h;
         }
         for (const lat of [-1.3, 1.3]) {
-          const hSide = sampleBenchTerrainHeight(
-            currentCity.elevation,
-            currentCity.roads,
-            rawCamX + rightX * lat,
-            rawCamZ + rightZ * lat
+          const sx = rawCamX + rightX * lat;
+          const sz = rawCamZ + rightZ * lat;
+          const hSide = Math.max(
+            sampleRideSurfaceHeight(currentCity.elevation, currentCity.roads, sx, sz),
+            sampleBenchTerrainHeight(currentCity.elevation, currentCity.roads, sx, sz)
           );
           if (hSide > maxRayTerrainY) maxRayTerrainY = hSide;
         }
 
         const targetCamY = Math.max(
-          st.y + baseHeight + hillHeightBoost,
+          riderWorldY + baseHeight + hillHeightBoost,
           groundAtCam + (pitchSin < -0.05 ? 1.05 : 1.45),
           maxRayTerrainY + 1.45
         );
@@ -2185,7 +2190,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           st.x + forwardX * lookAheadDist,
           st.z + forwardZ * lookAheadDist
         );
-        const targetLookY = (st.y + 1.45) * 0.48 + (aheadSurfaceY + 1.25) * 0.52;
+        const lookBaseY = st.jumpHeight > 0.35 ? Math.max(aheadSurfaceY, riderWorldY - 0.5) : aheadSurfaceY;
+        const targetLookY = (riderWorldY + 1.45) * 0.52 + (lookBaseY + 1.25) * 0.48;
         _camLookAt.set(
           st.x + forwardX * lookAheadDist,
           targetLookY,

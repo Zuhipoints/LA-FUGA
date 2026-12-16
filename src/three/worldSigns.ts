@@ -3,7 +3,7 @@ import type { CityWorldData, Point2D } from '../types/city';
 import { CORRIDOR_HALF_WIDTH } from './routeBarriers';
 import { sampleBenchTerrainHeight, sampleGroundHeight } from '../world/terrainMath';
 
-type WarningKind = 'curve' | 'downhill' | 'uphill' | 'rocky';
+type WarningKind = 'curve' | 'downhill' | 'uphill' | 'rocky' | 'jump';
 
 function minDistanceToNonAdjacent(
   x: number,
@@ -44,11 +44,11 @@ function createWarningSignTexture(
   canvas.height = 320;
   const ctx = canvas.getContext('2d')!;
 
-  // Reflective amber-yellow road sign plate with dark border
+  // Reflective amber-yellow road sign plate with dark border (orange-gold tint for jumps)
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, 256, 320);
 
-  ctx.fillStyle = '#facc15';
+  ctx.fillStyle = kind === 'jump' ? '#fb923c' : '#facc15';
   ctx.fillRect(10, 10, 236, 210);
   ctx.strokeStyle = '#111827';
   ctx.lineWidth = 8;
@@ -62,7 +62,35 @@ function createWarningSignTexture(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (kind === 'curve') {
+  if (kind === 'jump') {
+    // Launch kicker + pit gap + landing slope + airborne arc arrow
+    ctx.beginPath();
+    ctx.moveTo(-84, 58);
+    ctx.lineTo(-18, 58);
+    ctx.lineTo(-18, 8);
+    ctx.quadraticCurveTo(-48, 34, -84, 58);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(22, 58);
+    ctx.lineTo(84, 58);
+    ctx.lineTo(22, 22);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(-48, -2);
+    ctx.quadraticCurveTo(0, -68, 54, -8);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(64, 4);
+    ctx.lineTo(36, -6);
+    ctx.lineTo(54, -26);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === 'curve') {
     ctx.lineWidth = 18;
     ctx.beginPath();
     ctx.moveTo(-42, 58);
@@ -144,13 +172,15 @@ function createWarningSignTexture(
   // Bottom title band
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(10, 224, 236, 86);
-  ctx.fillStyle = '#facc15';
+  ctx.fillStyle = kind === 'jump' ? '#fb923c' : '#facc15';
   ctx.font = 'bold 24px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   const title =
-    kind === 'curve'
+    kind === 'jump'
+      ? 'SALTO ELEVADO'
+      : kind === 'curve'
       ? 'CURVA CERRADA'
       : kind === 'downhill'
       ? 'BAJADA FUERTE'
@@ -462,6 +492,23 @@ export function buildTrailAndUrbanSigns(
       stoneInst.instanceMatrix.needsUpdate = true;
       stoneInst.computeBoundingSphere();
       objects.push(stoneInst);
+    }
+  }
+
+  // 2b. Dedicated Jump Warning Signs ("SALTO ELEVADO · VELOCIDAD") placed ~16m before every GapJumpZone ramp
+  if (city.jumpZones && city.jumpZones.length > 0) {
+    const jumpTex = getWarningTex('jump', '¡TOMA VELOCIDAD!');
+    for (const jmp of city.jumpZones) {
+      const fx = -Math.sin(jmp.heading);
+      const fz = -Math.cos(jmp.heading);
+      const rx = Math.cos(jmp.heading);
+      const rz = -Math.sin(jmp.heading);
+      const distBack = jmp.gapLength * 0.5 + jmp.rampLength + 10.5;
+      const sx = jmp.x - fx * distBack + rx * (CORRIDOR_HALF_WIDTH + 0.35);
+      const sz = jmp.z - fz * distBack + rz * (CORRIDOR_HALF_WIDTH + 0.35);
+      const sy = sampleBenchTerrainHeight(city.elevation, city.roads, sx, sz);
+      const faceYaw = Math.atan2(-fx, -fz);
+      objects.push(buildWarningPost(sx, sy, sz, faceYaw, jumpTex, poleMat, backMat));
     }
   }
 

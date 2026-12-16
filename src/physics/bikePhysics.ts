@@ -2,7 +2,9 @@ import type { CityBuilding, CityWorldData, Point2D, RedBullBonusType, TerrainHaz
 import { CORRIDOR_HALF_WIDTH } from '../three/routeBarriers';
 import {
   detectTerrainHazard,
+  evalGapJumpOffset,
   findNearestRoad,
+  sampleDirtBermInfo,
   sampleRideSurfaceHeight,
   sampleTerrainSlope,
 } from '../world/terrainMath';
@@ -76,6 +78,7 @@ export interface BikePhysicsState {
   lastBananaX: number;
   lastBananaZ: number;
   activeHazard: TerrainHazardKind | null;
+  respawnTarget: { x: number; z: number; heading: number } | null;
 }
 
 export const ELBOW_STRIKE_DURATION = 0.42;
@@ -164,6 +167,7 @@ export function createInitialBikeState(city: CityWorldData): BikePhysicsState {
     lastBananaX: 0,
     lastBananaZ: 0,
     activeHazard: null,
+    respawnTarget: null,
   };
 }
 
@@ -294,12 +298,14 @@ function dampAngleTowards(current: number, target: number, factor: number): numb
 function triggerCrash(
   state: BikePhysicsState,
   reason: string,
-  leanSign: number
+  leanSign: number,
+  respawnTarget: { x: number; z: number; heading: number } | null = null
 ): void {
-  state.crashTimer = 1.65;
+  state.crashTimer = respawnTarget ? 1.45 : 1.65;
   state.justCrashed = true;
   state.crashReason = reason;
   state.crashDirection = leanSign >= 0 ? 1 : -1;
+  state.respawnTarget = respawnTarget;
   state.speed = 0;
   state.velX = 0;
   state.velZ = 0;
@@ -335,7 +341,7 @@ export function triggerBikeJump(state: BikePhysicsState): boolean {
   ) {
     return false;
   }
-  state.jumpVel = 7.6;
+  state.jumpVel = 6.9;
   if (state.jumpHeight <= 0.02) {
     state.jumpHeight = 0.04;
   }
@@ -540,14 +546,10 @@ export function stepBikePhysics(
       state.spin360Angle = 0;
     }
   }
-  if (state.jumpHeight > 0 || state.jumpVel > 0) {
-    state.jumpHeight += state.jumpVel * dt;
-    state.jumpVel -= 20.5 * dt;
-    if (state.jumpHeight <= 0) {
-      state.jumpHeight = 0;
-      state.jumpVel = 0;
-    }
-  }
+  const prevWorldY = state.y + state.jumpHeight;
+  const wasGrounded = state.jumpHeight <= 0.08;
+  const prevJumpEval = evalGapJumpOffset(city.jumpZones, state.x, state.z, false);
+
   if (state.elbowCooldown > 0) {
     state.elbowCooldown = Math.max(0, state.elbowCooldown - dt);
   }
@@ -558,7 +560,7 @@ export function stepBikePhysics(
     }
   }
 
-  // Handle active Crash / Fall Recovery
+  // Handle active Crash / Fall Recovery (supports pre-jump -12m respawn target on gap pit falls)
   if (state.crashTimer > 0) {
     state.crashTimer = Math.max(0, state.crashTimer - dt);
     state.speed = 0;
@@ -568,25 +570,39 @@ export function stepBikePhysics(
     state.driftIntensity = 0;
     state.driftYaw += (0 - state.driftYaw) * Math.min(1, dt * 10);
 
-    const nearest = findNearestRoad(state.x, state.z, city.roads);
     if (state.crashTimer > 0.72) {
-      // Tipped onto side after skidding out or hitting the fence
+      // Tipped onto side after skidding out or dropping into pit
       const fallLean = state.crashDirection * 1.12;
       state.leanAngle += (fallLean - state.leanAngle) * Math.min(1, dt * 13);
       state.steerAngle += (state.crashDirection * 0.45 - state.steerAngle) * Math.min(1, dt * 10);
     } else {
-      // Rider stands the bike back up aligned safely toward the track
+      // Rider stands the bike back up aligned safely toward respawn point or road centerline
       state.leanAngle += (0 - state.leanAngle) * Math.min(1, dt * 8);
       state.steerAngle += (0 - state.steerAngle) * Math.min(1, dt * 8);
-      if (nearest.road) {
-        state.x += (nearest.point.x - state.x) * Math.min(1, dt * 3.8);
-        state.z += (nearest.point.z - state.z) * Math.min(1, dt * 3.8);
-        state.heading = dampAngleTowards(state.heading, nearest.heading, Math.min(1, dt * 6));
+      if (state.respawnTarget) {
+        const snapRate = Math.min(1, dt * 7.2);
+        state.x += (state.respawnTarget.x - state.x) * snapRate;
+        state.z += (state.respawnTarget.z - state.z) * snapRate;
+        state.heading = dampAngleTowards(state.heading, state.respawnTarget.heading, Math.min(1, dt * 8));
+      } else {
+        const nearest = findNearestRoad(state.x, state.z, city.roads);
+        if (nearest.road) {
+          state.x += (nearest.point.x - state.x) * Math.min(1, dt * 3.8);
+          state.z += (nearest.point.z - state.z) * Math.min(1, dt * 3.8);
+          state.heading = dampAngleTowards(state.heading, nearest.heading, Math.min(1, dt * 6));
+        }
       }
     }
 
     state.y = sampleRideSurfaceHeight(city.elevation, city.roads, state.x, state.z);
     if (state.crashTimer <= 0) {
+      if (state.respawnTarget) {
+        state.x = state.respawnTarget.x;
+        state.z = state.respawnTarget.z;
+        state.heading = state.respawnTarget.heading;
+        state.y = sampleRideSurfaceHeight(city.elevation, city.roads, state.x, state.z);
+        state.respawnTarget = null;
+      }
       state.crashReason = null;
       state.recoveryGraceTimer = 1.05;
     }
@@ -667,9 +683,10 @@ export function stepBikePhysics(
 
   const activeHazard = detectTerrainHazard(state.x, state.z, state.jumpHeight, city.hazards);
   state.activeHazard = activeHazard;
+  const bermInfo = sampleDirtBermInfo(city.elevation, city.roads, state.x, state.z);
 
   let accel = 0;
-  if (input.forward) {
+  if (input.forward && wasGrounded) {
     const speedRatio = Math.max(0, forwardVel / gearMax);
     const pedalCurve = Math.max(0.08, 1 - speedRatio * 0.86);
     const basePower = isSpeedBoosted ? 16.5 : canSprint ? 14.0 : 9.2;
@@ -678,7 +695,7 @@ export function stepBikePhysics(
     accel += basePower * gearTorque * pedalCurve * hazardPowerMult;
   }
 
-  if (input.brake) {
+  if (input.brake && wasGrounded) {
     if (forwardVel > 0.4) {
       accel -= 19.5 * mods.gripBonus;
     } else if (forwardVel < -0.4) {
@@ -686,7 +703,7 @@ export function stepBikePhysics(
     } else {
       forwardVel = 0;
     }
-  } else if (input.backward) {
+  } else if (input.backward && wasGrounded) {
     if (forwardVel > 0.3) {
       accel -= 14.5;
     } else {
@@ -694,8 +711,8 @@ export function stepBikePhysics(
     }
   }
 
-  // Gravity component from real hill slope
-  const gravityAccel = -9.81 * slopeSin * 1.1;
+  // Gravity component from real hill slope (zero slope pull when flying in air)
+  const gravityAccel = wasGrounded ? -9.81 * slopeSin * 1.1 : 0;
   accel += gravityAccel;
 
   // Aerodynamic drag, rolling resistance & water/stone hazard slowdown
@@ -741,15 +758,24 @@ export function stepBikePhysics(
   const targetSteer = steerInput * maxSteer;
   state.steerAngle += (targetSteer - state.steerAngle) * Math.min(1, dt * 11);
 
-  const isRearSkidBrake = input.brake && Math.abs(steerInput) > 0 && forwardVel > 6.2;
+  const isRearSkidBrake = wasGrounded && input.brake && Math.abs(steerInput) > 0 && forwardVel > 6.2;
   if (absForward > 0.15) {
     const turnSign = forwardVel >= 0 ? 1 : -1;
-    // Braking into a turn lets the rear pivot faster in a controlled skid
+    // Braking into a turn lets the rear pivot faster; airborne steering authority drops cleanly
     const skidTurnBoost = isRearSkidBrake ? 1.22 : 1.0;
+    const airSteerMult = wasGrounded ? 1.0 : 0.22;
+    const bermTurnBoost = wasGrounded && bermInfo.onBerm ? 1.14 : 1.0;
     const angularVel =
-      state.steerAngle * Math.min(absForward, 15.5) * 0.29 * mods.gripBonus * skidTurnBoost * turnSign;
+      state.steerAngle *
+      Math.min(absForward, 15.5) *
+      0.29 *
+      mods.gripBonus *
+      skidTurnBoost *
+      airSteerMult *
+      bermTurnBoost *
+      turnSign;
     state.heading += angularVel * dt;
-    if (activeHazard === 'stones' && absForward > 2.5) {
+    if (wasGrounded && activeHazard === 'stones' && absForward > 2.5) {
       state.heading += Math.sin(state.elapsedSeconds * 31) * 0.032 * dt;
     }
   }
@@ -766,12 +792,26 @@ export function stepBikePhysics(
   let newFwd = carriedWorldX * newFx + carriedWorldZ * newFz;
   let newLat = carriedWorldX * newRx + carriedWorldZ * newRz;
 
-  // Tire Lateral Grip Limit (dirt/stones/water have looser grip; braking shares traction budget)
+  // Concave hollow berm centripetal support force pushing inward toward the bowl apex
+  if (wasGrounded && bermInfo.onBerm && Math.abs(bermInfo.bankSlope) > 0.035) {
+    const bermPull = -bermInfo.bankSlope * 9.8;
+    const pullX = bermInfo.roadNormalX * bermPull * dt;
+    const pullZ = bermInfo.roadNormalZ * bermPull * dt;
+    newFwd += pullX * newFx + pullZ * newFz;
+    newLat += pullX * newRx + pullZ * newRz;
+  }
+
+  // Tire Lateral Grip Limit (concave berms multiply effective lateral catch so riders carve curves fast!)
   const hazardGripMult =
     activeHazard === 'water' ? 0.72 : activeHazard === 'stones' ? 0.78 : 1.0;
-  const surfaceGripBase = (!state.onRoad ? 6.6 : isDirtTrail ? 9.2 : 13.4) * hazardGripMult;
+  const bermGripBonus =
+    wasGrounded && bermInfo.onBerm
+      ? 1 + Math.min(0.68, Math.abs(bermInfo.bankSlope) * 1.35 + Math.abs(bermInfo.bankSigned) * 0.22)
+      : 1.0;
+  const surfaceGripBase =
+    (!state.onRoad ? 6.6 : isDirtTrail ? 9.2 : 13.4) * hazardGripMult * bermGripBonus;
   const brakeGripFactor = isRearSkidBrake ? 0.62 : input.brake ? 0.8 : 1.0;
-  const maxLatAccel = surfaceGripBase * mods.gripBonus * brakeGripFactor;
+  const maxLatAccel = wasGrounded ? surfaceGripBase * mods.gripBonus * brakeGripFactor : 1.8;
 
   const maxLatChange = maxLatAccel * dt;
   const absLat = Math.abs(newLat);
@@ -785,7 +825,7 @@ export function stepBikePhysics(
   }
 
   // Slight scrub of forward speed during heavy sideways drift
-  if (absLat > 1.2) {
+  if (wasGrounded && absLat > 1.2) {
     const scrub = Math.min(0.45, (absLat / Math.max(4, absForward)) * 0.25) * dt * 4.5;
     newFwd *= Math.max(0.75, 1 - scrub);
   }
@@ -798,37 +838,40 @@ export function stepBikePhysics(
   const totalSpeed = Math.hypot(state.velX, state.velZ);
   const slipRatio = totalSpeed > 3.5 ? Math.min(1, Math.abs(newLat) / Math.max(3.5, totalSpeed * 0.42)) : 0;
   const overloadFactor = excessSlip > 0.02 ? Math.min(1, excessSlip / 1.8) : 0;
-  const rawDrift = isRearSkidBrake
+  const rawDrift = !wasGrounded
+    ? 0
+    : isRearSkidBrake
     ? Math.max(slipRatio, 0.55)
     : Math.max(slipRatio, overloadFactor * 0.85);
   state.driftIntensity += (rawDrift - state.driftIntensity) * Math.min(1, dt * 10);
 
   // Visual yaw kick of rear tire during drift (rear swings toward direction of lateral slide)
   const targetDriftYaw =
-    totalSpeed > 3.5
+    wasGrounded && totalSpeed > 3.5
       ? Math.max(-0.46, Math.min(0.46, Math.atan2(newLat, Math.max(4, newFwd)) * 1.15))
       : 0;
   state.driftYaw += (targetDriftYaw - state.driftYaw) * Math.min(1, dt * 10);
 
-  // Natural bike lean into corner + extra lean when sliding
+  // Natural bike lean into corner + bank tilt matching concave berm normal
+  const bankRollVisual = wasGrounded && bermInfo.onBerm ? Math.max(-0.24, Math.min(0.24, bermInfo.bankSlope * 0.28)) : 0;
   const targetLean = Math.max(
-    -0.54,
-    Math.min(0.54, state.steerAngle * Math.min(absForward, 16) * 0.14 + state.driftYaw * 0.24)
+    -0.62,
+    Math.min(0.62, state.steerAngle * Math.min(absForward, 16) * 0.14 + state.driftYaw * 0.24 + bankRollVisual)
   );
   state.leanAngle += (targetLean - state.leanAngle) * Math.min(1, dt * 9);
 
-  // Build up washout instability when screaming into a tight turn way too fast without braking
+  // Build up washout instability when screaming into a tight flat turn way too fast (reduced on banked berms)
   const overspeedTurn =
     state.jumpHeight <= 0.25 &&
     state.spin360Timer <= 0 &&
-    totalSpeed > 13.5 &&
+    totalSpeed > (bermInfo.onBerm ? 15.8 : 13.5) &&
     Math.abs(steerInput) > 0 &&
     !input.brake &&
-    state.driftIntensity > 0.68 &&
+    state.driftIntensity > 0.72 &&
     state.recoveryGraceTimer <= 0;
 
   if (overspeedTurn) {
-    const buildupRate = (totalSpeed - 12.0) * 0.16 / mods.gripBonus;
+    const buildupRate = ((totalSpeed - 12.0) * (bermInfo.onBerm ? 0.09 : 0.16)) / mods.gripBonus;
     state.washoutMeter = Math.min(1, state.washoutMeter + buildupRate * dt);
   } else {
     state.washoutMeter = Math.max(0, state.washoutMeter - dt * (input.brake ? 1.55 : 0.95));
@@ -875,14 +918,20 @@ export function stepBikePhysics(
         );
         return;
       }
-      // Remove outward normal component so bike slides along barrier instead of sticking
+      // Remove outward normal component & gently deflect inward so bike slides cleanly off the barrier instead of sticking
       const vDotN = state.velX * fenced.nx + state.velZ * fenced.nz;
       if (vDotN > 0) {
-        state.velX -= fenced.nx * vDotN * 1.12;
-        state.velZ -= fenced.nz * vDotN * 1.12;
+        state.velX -= fenced.nx * vDotN * 1.18;
+        state.velZ -= fenced.nz * vDotN * 1.18;
       }
-      state.velX *= 0.84;
-      state.velZ *= 0.84;
+      // Subtle inward heading redirect when pressing against outer barrier so rider recovers smoothly
+      const fwdDotN = newFx * fenced.nx + newFz * fenced.nz;
+      if (fwdDotN > 0.04) {
+        const inwardCross = newFx * -fenced.nz - newFz * -fenced.nx;
+        state.heading -= Math.sign(inwardCross || 1) * Math.min(0.18, fwdDotN * 0.45) * dt * 8.0;
+      }
+      state.velX *= 0.965;
+      state.velZ *= 0.965;
       state.speed = state.velX * newFx + state.velZ * newFz;
     }
   } else {
@@ -911,15 +960,80 @@ export function stepBikePhysics(
     state.speed *= 0.82;
   }
 
-  // Update ground/road surface height & smooth pitch aligned with leveled track
-  state.y = sampleRideSurfaceHeight(city.elevation, city.roads, state.x, state.z);
-  const updatedNearest = findNearestRoad(state.x, state.z, city.roads);
-  const updatedSlope =
-    updatedNearest.distance <= (updatedNearest.road?.width ?? 7) * 0.5 + 3.2
-      ? sampleRideSlopeAlongHeading(city, state.x, state.z, state.heading)
-      : sampleTerrainSlope(city.elevation, state.x, state.z, state.heading).slopeAlongHeading;
-  const targetPitch = Math.max(-0.34, Math.min(0.34, Math.atan(updatedSlope)));
-  state.pitchAngle += (targetPitch - state.pitchAngle) * Math.min(1, dt * 7.5);
+  // Update vertical flight, ballistic kicker launch, pit fall crash (-12m respawn) & smooth ground pitch
+  const newSurfaceY = sampleRideSurfaceHeight(city.elevation, city.roads, state.x, state.z);
+  const postJumpEval = evalGapJumpOffset(city.jumpZones, state.x, state.z, false);
+
+  if (!wasGrounded || state.jumpVel > 0.08) {
+    const nextWorldY = prevWorldY + state.jumpVel * dt;
+    state.jumpVel -= 15.2 * dt;
+
+    // Check if rider fell into the elevated jump gap pit OR clipped the landing lip wall short
+    if (postJumpEval.activeJump && postJumpEval.inPitVoid) {
+      const jmp = postJumpEval.activeJump;
+      const baseDeckY = newSurfaceY - postJumpEval.deltaY;
+      const landingLipWorldY = baseDeckY + jmp.landingHeight;
+      if (nextWorldY < landingLipWorldY - 0.45 || nextWorldY <= newSurfaceY + 0.16) {
+        triggerCrash(
+          state,
+          '¡Faltó velocidad en el salto! Respawn 12m atrás para tomar vuelo',
+          state.leanAngle || 1,
+          { x: jmp.respawnX, z: jmp.respawnZ, heading: jmp.respawnHeading }
+        );
+        return;
+      }
+    }
+
+    if (nextWorldY <= newSurfaceY && state.jumpVel <= 0) {
+      state.y = newSurfaceY;
+      state.jumpHeight = 0;
+      state.jumpVel = 0;
+    } else {
+      state.y = newSurfaceY;
+      state.jumpHeight = Math.max(0, nextWorldY - newSurfaceY);
+    }
+  } else if (
+    (prevJumpEval.inKicker && postJumpEval.inPitVoid && forwardVel > 3.0) ||
+    (newSurfaceY < prevWorldY - 0.35 && forwardVel > 6.5)
+  ) {
+    // Ballistic launch off the elevated ramp lip!
+    const kickerSlope = Math.max(0.28, prevJumpEval.kickerSlope || 0.354);
+    const launchVy = prevJumpEval.inKicker
+      ? Math.max(2.4, forwardVel * kickerSlope * 1.12)
+      : Math.max(0.6, forwardVel * -0.05);
+    const nextWorldY = prevWorldY + launchVy * dt;
+    state.jumpVel = launchVy - 15.2 * dt;
+    state.y = newSurfaceY;
+    state.jumpHeight = Math.max(0.09, nextWorldY - newSurfaceY);
+  } else {
+    state.y = newSurfaceY;
+    state.jumpHeight = 0;
+    state.jumpVel = 0;
+    // If rider somehow creeped slowly into a pit void on the ground, trigger -12m respawn
+    if (postJumpEval.activeJump && postJumpEval.inPitVoid && state.recoveryGraceTimer <= 0) {
+      const jmp = postJumpEval.activeJump;
+      triggerCrash(
+        state,
+        '¡Caíste en el hueco del salto! Respawn 12m atrás',
+        state.leanAngle || 1,
+        { x: jmp.respawnX, z: jmp.respawnZ, heading: jmp.respawnHeading }
+      );
+      return;
+    }
+  }
+
+  if (state.jumpHeight > 0.12) {
+    const airPitch = Math.max(-0.36, Math.min(0.42, Math.atan2(state.jumpVel, Math.max(4.5, absForward))));
+    state.pitchAngle += (airPitch - state.pitchAngle) * Math.min(1, dt * 8.5);
+  } else {
+    const updatedNearest = findNearestRoad(state.x, state.z, city.roads);
+    const updatedSlope =
+      updatedNearest.distance <= (updatedNearest.road?.width ?? 7) * 0.5 + 3.2
+        ? sampleRideSlopeAlongHeading(city, state.x, state.z, state.heading)
+        : sampleTerrainSlope(city.elevation, state.x, state.z, state.heading).slopeAlongHeading;
+    const targetPitch = Math.max(-0.42, Math.min(0.42, Math.atan(updatedSlope)));
+    state.pitchAngle += (targetPitch - state.pitchAngle) * Math.min(1, dt * 7.5);
+  }
 
   // Wheel & Crank animation
   const wheelRadius = 0.36;
@@ -1205,6 +1319,25 @@ export function computePracticeBotDecision(params: {
     }
   }
 
+  // Elevated Gap Jump approach: charge full speed down centerline so bot clears the gap!
+  let approachingJump = false;
+  if (city.jumpZones && city.jumpZones.length > 0) {
+    for (const jmp of city.jumpZones) {
+      const jfx = -Math.sin(jmp.heading);
+      const jfz = -Math.cos(jmp.heading);
+      const jdx = bot.x - jmp.x;
+      const jdz = bot.z - jmp.z;
+      const jLon = jdx * jfx + jdz * jfz;
+      if (jLon > -44 && jLon < -2 && Math.hypot(jdx, jdz) < 48) {
+        approachingJump = true;
+        targetX = jmp.x + jfx * 8.0;
+        targetZ = jmp.z + jfz * 8.0;
+        lateralOffset = 0;
+        break;
+      }
+    }
+  }
+
   // Apply lateral offset perpendicular to target vector
   const toTx = targetX - bot.x;
   const toTz = targetZ - bot.z;
@@ -1221,15 +1354,16 @@ export function computePracticeBotDecision(params: {
 
   const totalSpeed = Math.hypot(bot.velX, bot.velZ);
   const needsCornerBrake =
-    (upcomingCornerSeverity > 0.72 && totalSpeed > 13.8) ||
-    (Math.abs(yawError) > 0.62 && totalSpeed > 11.2);
+    !approachingJump &&
+    ((upcomingCornerSeverity > 0.72 && totalSpeed > 13.8) ||
+      (Math.abs(yawError) > 0.62 && totalSpeed > 11.2));
 
-  // 8/10 competitive sprint discipline: sprints on straights & exits, rests stamina in corners
+  // 8/10 competitive sprint discipline: sprints into jumps, straights & exits
   const cpDelta = player.currentCheckpointIndex - bot.currentCheckpointIndex;
   const shouldSprint =
     !needsCornerBrake &&
     Math.abs(yawError) < 0.34 &&
-    bot.stamina > (cpDelta > 0 ? 14 : 34);
+    (approachingJump ? bot.stamina > 6 : bot.stamina > (cpDelta > 0 ? 14 : 34));
 
   // Tactical elbow strike if player is right alongside
   let elbowSide: -1 | 0 | 1 = 0;
