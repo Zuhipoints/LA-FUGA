@@ -184,10 +184,12 @@ const _menuForward = new THREE.Vector3();
 const _menuRight = new THREE.Vector3();
 const _upVec = new THREE.Vector3(0, 1, 0);
 const _dustDummy = new THREE.Object3D();
+const _dustSpinQuat = new THREE.Quaternion();
+const _dustAxisZ = new THREE.Vector3(0, 0, 1);
 const _sparkDir = new THREE.Vector3();
 const _sparkForward = new THREE.Vector3(0, 0, 1);
 
-const DUST_POOL_SIZE = 48;
+const DUST_POOL_SIZE = 76;
 interface DustParticle {
   active: boolean;
   x: number;
@@ -595,19 +597,21 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     const bestTimeByCity = new Map<string, number>();
     const remoteRigs = new Map<string, RemoteRigEntry>();
 
-    // Pooled dirt dust / gravel skid particles (zero runtime allocation)
-    const dustGeo = new THREE.IcosahedronGeometry(0.18, 0);
+    // Pooled soft sunlit trail dust puffs (zero runtime allocation)
+    const dustGeo = new THREE.PlaneGeometry(0.76, 0.76);
     const dustMat = new THREE.MeshStandardMaterial({
-      color: 0xc29b6e,
-      roughness: 0.96,
+      map: textures.dustPuffMap,
+      color: 0xdcc3a1,
+      roughness: 1.0,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.36,
       depthWrite: false,
     });
     const dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, DUST_POOL_SIZE);
     dustMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     dustMesh.frustumCulled = false;
+    dustMesh.renderOrder = 4;
     const dustParticles: DustParticle[] = [];
     for (let i = 0; i < DUST_POOL_SIZE; i++) {
       dustParticles.push({
@@ -1186,6 +1190,27 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             checkpointIndex: st.currentCheckpointIndex,
           });
         }
+        if (menuOpen) {
+          // Subtle sunlit dust drift rising behind the rear tire in the main menu showcase
+          refs.dustEmitAccum += dt * 4.2;
+          const rearX = st.x + Math.sin(st.heading) * 0.72;
+          const rearZ = st.z + Math.cos(st.heading) * 0.72;
+          while (refs.dustEmitAccum >= 1) {
+            refs.dustEmitAccum -= 1;
+            const p = refs.dustParticles[refs.dustCursor];
+            refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
+            p.active = true;
+            p.x = rearX + (Math.random() - 0.5) * 0.28;
+            p.y = st.y + 0.16;
+            p.z = rearZ + (Math.random() - 0.5) * 0.28;
+            p.vx = Math.sin(st.heading) * (0.45 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.35;
+            p.vy = 0.2 + Math.random() * 0.22;
+            p.vz = Math.cos(st.heading) * (0.45 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.35;
+            p.age = 0;
+            p.life = 0.75 + Math.random() * 0.35;
+            p.baseScale = 0.55 + Math.random() * 0.35;
+          }
+        }
         audioEngine.update(0, false, true);
       } else {
         stepBikePhysics(st, input, currentCity, dt, isCircuit, modsRef.current);
@@ -1481,37 +1506,44 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           }
         }
 
-        // Emit rear-tire gravel dust stream while drifting, Speed Boosting, or crossing stone paths
-        const onStonesHazard = st.activeHazard === 'stones' && Math.abs(st.speed) > 2.4;
+        // Emit natural trail dust rising behind the rear wheel (continuous subtle plume on dirt, denser on drift/boost/stones)
+        const onStonesHazard = st.activeHazard === 'stones' && Math.abs(st.speed) > 2.0;
         const onWaterHazard = st.activeHazard === 'water' && Math.abs(st.speed) > 2.2;
+        const absSpeed = Math.abs(st.speed);
         if (
           !st.circuitFinished &&
           st.crashTimer <= 0 &&
           st.jumpHeight <= 0.15 &&
-          ((st.driftIntensity > 0.26 && Math.abs(st.speed) > 4.2) ||
-            st.speedBoostTimer > 0 ||
-            onStonesHazard)
+          !onWaterHazard &&
+          (absSpeed > 1.8 || st.driftIntensity > 0.22 || st.speedBoostTimer > 0 || onStonesHazard)
         ) {
-          const emitIntensity =
-            st.speedBoostTimer > 0 ? 0.85 : onStonesHazard ? 0.68 : st.driftIntensity;
-          refs.dustEmitAccum += dt * (18 + emitIntensity * 28);
+          const speedRatio = Math.min(1, absSpeed / 14.5);
+          const emitIntensity = Math.min(
+            1.15,
+            0.22 +
+              speedRatio * 0.36 +
+              (st.driftIntensity > 0.22 ? st.driftIntensity * 0.52 : 0) +
+              (st.speedBoostTimer > 0 ? 0.38 : 0) +
+              (onStonesHazard ? 0.42 : 0)
+          );
+          refs.dustEmitAccum += dt * (9 + emitIntensity * 22);
           const rearYaw = st.heading + st.driftYaw;
-          const rearX = st.x + Math.sin(rearYaw) * 0.62;
-          const rearZ = st.z + Math.cos(rearYaw) * 0.62;
+          const rearX = st.x + Math.sin(rearYaw) * 0.68;
+          const rearZ = st.z + Math.cos(rearYaw) * 0.68;
           while (refs.dustEmitAccum >= 1) {
             refs.dustEmitAccum -= 1;
             const p = refs.dustParticles[refs.dustCursor];
             refs.dustCursor = (refs.dustCursor + 1) % DUST_POOL_SIZE;
             p.active = true;
-            p.x = rearX + (Math.random() - 0.5) * 0.24;
-            p.y = st.y + 0.14;
-            p.z = rearZ + (Math.random() - 0.5) * 0.24;
-            p.vx = -st.velX * 0.14 + (Math.random() - 0.5) * 1.4;
-            p.vy = 0.65 + emitIntensity * 0.95 + Math.random() * 0.5;
-            p.vz = -st.velZ * 0.14 + (Math.random() - 0.5) * 1.4;
+            p.x = rearX + (Math.random() - 0.5) * 0.26;
+            p.y = st.y + 0.15;
+            p.z = rearZ + (Math.random() - 0.5) * 0.26;
+            p.vx = -st.velX * 0.12 + (Math.random() - 0.5) * 0.9;
+            p.vy = 0.28 + emitIntensity * 0.62 + Math.random() * 0.28;
+            p.vz = -st.velZ * 0.12 + (Math.random() - 0.5) * 0.9;
             p.age = 0;
-            p.life = 0.35 + emitIntensity * 0.28;
-            p.baseScale = 0.65 + emitIntensity * 0.85;
+            p.life = 0.46 + emitIntensity * 0.34;
+            p.baseScale = 0.46 + emitIntensity * 0.72;
           }
         }
 
@@ -1585,7 +1617,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         });
       }
 
-      // Advance pooled dust particles
+      // Advance pooled soft billboard dust puffs
       let dustDirty = false;
       for (let i = 0; i < DUST_POOL_SIZE; i++) {
         const p = refs.dustParticles[i];
@@ -1604,12 +1636,16 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
-        p.vy -= 1.8 * dt;
-        p.vx *= Math.max(0, 1 - dt * 2.5);
-        p.vz *= Math.max(0, 1 - dt * 2.5);
-        const s = p.baseScale * (0.65 + progress * 1.35) * (1 - progress * 0.72);
+        p.vy -= 0.32 * dt;
+        p.vx *= Math.max(0, 1 - dt * 1.9);
+        p.vz *= Math.max(0, 1 - dt * 1.9);
+        const expand = 0.45 + progress * 1.15;
+        const dissolve = progress < 0.7 ? 1 : 1 - ((progress - 0.7) / 0.3) * 0.88;
+        const s = p.baseScale * expand * dissolve;
         _dustDummy.position.set(p.x, p.y, p.z);
-        _dustDummy.rotation.set(p.age * 2.2, p.age * 1.5, 0);
+        _dustDummy.quaternion.copy(camera.quaternion);
+        _dustSpinQuat.setFromAxisAngle(_dustAxisZ, p.age * 0.85 + i * 0.7);
+        _dustDummy.quaternion.multiply(_dustSpinQuat);
         _dustDummy.scale.setScalar(Math.max(0.01, s));
         _dustDummy.updateMatrix();
         refs.dustMesh.setMatrixAt(i, _dustDummy.matrix);

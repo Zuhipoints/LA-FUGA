@@ -66,8 +66,8 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
   // Realistic Felipe Acosta / Miranda mountain palette: dry olive grass, chaparral scrub, reddish clay & exposed earth cuts
   const scrubDark = new THREE.Color('#3c522c');
   const grassOlive = new THREE.Color('#64723c');
-  const soilWarm = new THREE.Color('#8c6142');
-  const earthTerracotta = new THREE.Color('#a46541');
+  const soilWarm = new THREE.Color('#7d6348');
+  const earthTerracotta = new THREE.Color('#8f6848');
   const rockOchre = new THREE.Color('#775a45');
   const parkGreen = new THREE.Color('#426133');
   const waterDeep = new THREE.Color('#1f6e8c');
@@ -151,16 +151,16 @@ function buildTerrainMesh(city: CityWorldData, textures: ProceduralTextureSet): 
       }
     }
 
-    // Road shoulders naturally expose warm graded earth right beside curbs & dirt trails
+    // Road shoulders naturally expose warm dusty earth right under the feathered dirt edges
     if (!isWater && dist <= city.worldRadius + 40) {
       let minRoadDist = Infinity;
       for (let r = 0; r < city.roads.length; r++) {
         const d = minDistToPointsPolyline(x, z, city.roads[r].points);
         if (d < minRoadDist) minRoadDist = d;
       }
-      if (minRoadDist < 12) {
-        const shoulderMix = Math.max(0, 1 - minRoadDist / 12);
-        tmpColor.lerp(soilWarm, shoulderMix * 0.58);
+      if (minRoadDist < 10.5) {
+        const shoulderMix = Math.max(0, 1 - minRoadDist / 10.5);
+        tmpColor.lerp(soilWarm, shoulderMix * 0.72);
       }
     }
 
@@ -235,14 +235,16 @@ function buildRoadRibbonGeometry(
 ): THREE.BufferGeometry | null {
   const points = road.points;
   const width = road.width;
-  // Subdivide road segments every ~2.6m so curves and smoothed elevation transitions remain seamless
+  const isDirt = road.kind === 'dirt';
+  const stepLen = isDirt ? 1.7 : 2.6;
+  // Subdivide road segments smoothly so dirt curves and feathered terrain transitions remain completely organic
   const dense: Array<{ x: number; z: number; segIdx: number; segT: number }> = [];
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     if (dist < 0.25) continue;
-    const steps = Math.max(1, Math.ceil(dist / 2.6));
+    const steps = Math.max(1, Math.ceil(dist / stepLen));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       dense.push({
@@ -265,7 +267,8 @@ function buildRoadRibbonGeometry(
   if (dense.length < 2) return null;
 
   const halfW = width / 2;
-  const skirtOut = halfW + 0.58;
+  const innerW = isDirt ? halfW + 0.15 : halfW;
+  const baseSkirtOut = isDirt ? halfW + 1.95 : halfW + 0.58;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -285,23 +288,31 @@ function buildRoadRibbonGeometry(
     const nx = -dz / len;
     const nz = dx / len;
 
-    const lsx = curr.x + nx * skirtOut;
-    const lsz = curr.z + nz * skirtOut;
-    const lx = curr.x + nx * halfW;
-    const lz = curr.z + nz * halfW;
-    const rx = curr.x - nx * halfW;
-    const rz = curr.z - nz * halfW;
-    const rsx = curr.x - nx * skirtOut;
-    const rsz = curr.z - nz * skirtOut;
+    // Gentle organic undulation on outer dirt edges so track never looks like a straight ruler
+    const wobbleL = isDirt
+      ? Math.sin(accumDist * 0.42 + 0.7) * 0.26 + Math.cos(accumDist * 1.09) * 0.13
+      : 0;
+    const wobbleR = isDirt
+      ? Math.cos(accumDist * 0.39 - 0.5) * 0.26 + Math.sin(accumDist * 1.17) * 0.13
+      : 0;
 
-    // Smoothed road deck + gentle bevel shoulder tucking cleanly into leveled terrain
+    const lsx = curr.x + nx * (baseSkirtOut + wobbleL);
+    const lsz = curr.z + nz * (baseSkirtOut + wobbleL);
+    const lx = curr.x + nx * innerW;
+    const lz = curr.z + nz * innerW;
+    const rx = curr.x - nx * innerW;
+    const rz = curr.z - nz * innerW;
+    const rsx = curr.x - nx * (baseSkirtOut + wobbleR);
+    const rsz = curr.z - nz * (baseSkirtOut + wobbleR);
+
+    // Smoothed road deck + soft terrain-hugging shoulder skirt for dirt trails
     const cy = sampleSmoothedRoadElevation(elevation, road, curr.segIdx, curr.segT) + yOffset;
     const ly = cy;
     const ry = cy;
-    const lsy = cy - 0.52;
-    const rsy = cy - 0.52;
+    const lsy = isDirt ? cy - 0.46 : cy - 0.52;
+    const rsy = isDirt ? cy - 0.46 : cy - 0.52;
 
-    // 4 vertices per cross section: LeftDrop -> LeftEdge -> RightEdge -> RightDrop
+    // 4 vertices per cross section: LeftFeather -> LeftTrack -> RightTrack -> RightFeather
     positions.push(
       lsx, lsy, lsz,
       lx, ly, lz,
@@ -309,18 +320,26 @@ function buildRoadRibbonGeometry(
       rsx, rsy, rsz
     );
     const vCoord = accumDist / 12;
-    uvs.push(
-      0.01, vCoord,
-      0.03, vCoord,
-      0.97, vCoord,
-      0.99, vCoord
-    );
+    if (isDirt) {
+      uvs.push(
+        0.0, vCoord,
+        0.18, vCoord,
+        0.82, vCoord,
+        1.0, vCoord
+      );
+    } else {
+      uvs.push(
+        0.01, vCoord,
+        0.03, vCoord,
+        0.97, vCoord,
+        0.99, vCoord
+      );
+    }
 
     if (i < dense.length - 1) {
       const b0 = i * 4;
       const b1 = (i + 1) * 4;
       for (let q = 0; q < 3; q++) {
-        // Right-handed +Y upward winding so road deck and beveled curbs are never backface-culled
         indices.push(b0 + q, b1 + q, b0 + q + 1);
         indices.push(b0 + q + 1, b1 + q, b1 + q + 1);
       }
@@ -427,16 +446,19 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
       const mat = new THREE.MeshStandardMaterial({
         map: textures.dirtMap,
         normalMap: textures.dirtNormalMap,
-        normalScale: new THREE.Vector2(1.65, 1.65),
+        normalScale: new THREE.Vector2(1.7, 1.7),
         roughnessMap: textures.dirtRoughnessMap,
         roughness: 0.96,
         metalness: 0.01,
+        transparent: true,
+        depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
       });
       const mesh = new THREE.Mesh(merged, mat);
       mesh.receiveShadow = true;
+      mesh.renderOrder = 1;
       meshes.push(mesh);
     }
   }
@@ -988,7 +1010,7 @@ function buildTracksideGrassTufts(
   if (!path || path.length < 2) return [];
 
   const tufts: Array<{ x: number; y: number; z: number; yaw: number; scale: number; tint: number }> = [];
-  for (let i = 0; i < path.length - 1 && tufts.length < 880; i++) {
+  for (let i = 0; i < path.length - 1 && tufts.length < 1050; i++) {
     const a = path[i];
     const b = path[i + 1];
     const dx = b.x - a.x;
@@ -997,23 +1019,23 @@ function buildTracksideGrassTufts(
     if (len < 1.5) continue;
     const nx = -dz / len;
     const nz = dx / len;
-    const steps = Math.max(1, Math.floor(len / 3.4));
-    for (let s = 0; s < steps && tufts.length < 880; s++) {
+    const steps = Math.max(1, Math.floor(len / 2.8));
+    for (let s = 0; s < steps && tufts.length < 1050; s++) {
       const t = (s + 0.3) / steps;
       const bx = a.x + dx * t;
       const bz = a.z + dz * t;
       for (const side of [-1, 1]) {
         const seed = Math.abs(Math.sin(bx * 0.37 + bz * 0.29 + side * 2.3));
-        const offset = CORRIDOR_HALF_WIDTH - 0.35 + seed * 3.1;
+        const offset = CORRIDOR_HALF_WIDTH - 0.55 + seed * 3.45;
         const gx = bx + nx * offset * side;
         const gz = bz + nz * offset * side;
         const gy = sampleBenchTerrainHeight(city.elevation, city.roads, gx, gz);
         tufts.push({
           x: gx,
-          y: gy - 0.04,
+          y: gy - 0.03,
           z: gz,
           yaw: seed * Math.PI * 2,
-          scale: 0.72 + seed * 0.72,
+          scale: 0.7 + seed * 0.75,
           tint: seed,
         });
       }
@@ -1500,6 +1522,7 @@ function buildGateArch(
   groundStrip.rotation.x = -Math.PI / 2;
   groundStrip.position.set(0, 0.035, 0);
   groundStrip.receiveShadow = true;
+  groundStrip.renderOrder = 3;
 
   g.add(leftPost, rightPost, topBeam, banner, groundStrip);
   return g;
@@ -1595,35 +1618,35 @@ function createStonePathTexture(anisotropy: number): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 256, 256);
 
-  // Tapered gravel & cobble bed so edges blend smoothly into dirt trail
+  // Irregular eroded earth & crushed-gravel soil bed matching the brown circuit dirt (never a flat grey rectangle)
   const bedGrad = ctx.createLinearGradient(0, 0, 256, 0);
-  bedGrad.addColorStop(0, 'rgba(84, 78, 72, 0)');
-  bedGrad.addColorStop(0.14, 'rgba(92, 85, 78, 0.88)');
-  bedGrad.addColorStop(0.5, 'rgba(104, 96, 88, 0.94)');
-  bedGrad.addColorStop(0.86, 'rgba(92, 85, 78, 0.88)');
-  bedGrad.addColorStop(1, 'rgba(84, 78, 72, 0)');
+  bedGrad.addColorStop(0, 'rgba(94, 76, 56, 0)');
+  bedGrad.addColorStop(0.22, 'rgba(96, 77, 57, 0.56)');
+  bedGrad.addColorStop(0.5, 'rgba(84, 67, 49, 0.68)');
+  bedGrad.addColorStop(0.78, 'rgba(96, 77, 57, 0.56)');
+  bedGrad.addColorStop(1, 'rgba(94, 76, 56, 0)');
   ctx.fillStyle = bedGrad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Painted cobble patches
-  for (let i = 0; i < 190; i++) {
-    const px = 22 + ((i * 73) % 212);
-    const py = 6 + ((i * 137) % 244);
-    const rx = 5 + (i % 7);
-    const ry = 4 + ((i * 3) % 6);
-    const shade = 110 + ((i * 29) % 58);
-    ctx.fillStyle = `rgba(${shade}, ${shade - 6}, ${shade - 12}, 0.75)`;
+  // Subtle dark dirt crevices and crushed mineral grit around embedded cobbles
+  for (let i = 0; i < 240; i++) {
+    const px = 28 + ((i * 73) % 200);
+    const py = 10 + ((i * 137) % 236);
+    const rx = 3 + (i % 6);
+    const ry = 2 + ((i * 3) % 4);
+    const dark = i % 3 === 0;
+    ctx.fillStyle = dark ? 'rgba(54, 42, 30, 0.45)' : 'rgba(138, 120, 98, 0.34)';
     ctx.beginPath();
     ctx.ellipse(px, py, rx, ry, (i % 6) * 0.45, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Soft fade at start/end ends (Y axis)
+  // Organic ragged fade at ends & flanks
   ctx.globalCompositeOperation = 'destination-in';
   const endFade = ctx.createLinearGradient(0, 0, 0, 256);
   endFade.addColorStop(0, 'rgba(255,255,255,0)');
-  endFade.addColorStop(0.1, 'rgba(255,255,255,1)');
-  endFade.addColorStop(0.9, 'rgba(255,255,255,1)');
+  endFade.addColorStop(0.14, 'rgba(255,255,255,0.92)');
+  endFade.addColorStop(0.86, 'rgba(255,255,255,0.92)');
   endFade.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = endFade;
   ctx.fillRect(0, 0, 256, 256);
@@ -1633,6 +1656,31 @@ function createStonePathTexture(anisotropy: number): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.min(4, anisotropy);
   return tex;
+}
+
+function createSculptedRockGeometry(radius: number, seedOffset: number): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 1);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const nx = x / (radius || 1);
+    const ny = y / (radius || 1);
+    const nz = z / (radius || 1);
+    const crag =
+      1 +
+      Math.sin(nx * 4.3 + seedOffset) * 0.18 +
+      Math.cos(nz * 4.9 - seedOffset * 0.8) * 0.16 +
+      Math.sin((nx + nz) * 6.2 + ny * 3.1) * 0.09;
+    x *= crag;
+    z *= crag;
+    // Flatten underside slightly so rock sits embedded naturally into dirt trail
+    y = y < 0 ? y * 0.52 : y * (0.78 + crag * 0.18);
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildConformedStripGeometry(
@@ -1690,16 +1738,17 @@ function buildConformedStripGeometry(
 
 function buildTerrainHazards(
   city: CityWorldData,
-  anisotropy: number
+  textures: ProceduralTextureSet
 ): { objects: THREE.Object3D[]; textures: THREE.Texture[] } {
+  const anisotropy = textures.dirtMap.anisotropy || 1;
   const objects: THREE.Object3D[] = [];
-  const textures: THREE.Texture[] = [];
+  const outTextures: THREE.Texture[] = [];
   const hazards = city.hazards ?? [];
-  if (hazards.length === 0) return { objects, textures };
+  if (hazards.length === 0) return { objects, textures: outTextures };
 
   const waterTex = createWaterPuddleTexture(anisotropy);
   const stoneBedTex = createStonePathTexture(anisotropy);
-  textures.push(waterTex, stoneBedTex);
+  outTextures.push(waterTex, stoneBedTex);
 
   const waterMat = new THREE.MeshStandardMaterial({
     map: waterTex,
@@ -1716,8 +1765,8 @@ function buildTerrainHazards(
   const stoneBedMat = new THREE.MeshStandardMaterial({
     map: stoneBedTex,
     transparent: true,
-    roughness: 0.94,
-    metalness: 0.04,
+    roughness: 0.96,
+    metalness: 0.02,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -6,
@@ -1725,26 +1774,47 @@ function buildTerrainHazards(
     side: THREE.DoubleSide,
   });
 
-  const stoneInstMat = new THREE.MeshStandardMaterial({
+  const rockMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.92,
-    metalness: 0.06,
+    map: textures.rockMap,
+    normalMap: textures.rockNormalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.88,
+    metalness: 0.04,
   });
-  const baseStoneGeo = new THREE.DodecahedronGeometry(0.17, 0);
+
+  // 3 distinct sculpted procedural rock archetypes (river cobbles, angular trail boulders, crushed stones)
+  const rockGeoLarge = createSculptedRockGeometry(0.24, 1.3);
+  const rockGeoMed = createSculptedRockGeometry(0.18, 3.7);
+  const rockGeoSmall = createSculptedRockGeometry(0.11, 5.9);
+
   const dummy = new THREE.Object3D();
   const stoneColor = new THREE.Color();
 
   const stoneZones = hazards.filter((h) => h.kind === 'stones');
-  const stonesPerZone = 62;
-  let stoneInst: THREE.InstancedMesh | null = null;
-  let stoneIdx = 0;
+  const largePerZone = 75;
+  const medPerZone = 95;
+  const smallPerZone = 110;
+
+  let largeInst: THREE.InstancedMesh | null = null;
+  let medInst: THREE.InstancedMesh | null = null;
+  let smallInst: THREE.InstancedMesh | null = null;
+  let largeIdx = 0;
+  let medIdx = 0;
+  let smallIdx = 0;
+
   if (stoneZones.length > 0) {
-    stoneInst = new THREE.InstancedMesh(
-      baseStoneGeo,
-      stoneInstMat,
-      stoneZones.length * stonesPerZone
-    );
-    stoneInst.receiveShadow = true;
+    largeInst = new THREE.InstancedMesh(rockGeoLarge, rockMat, stoneZones.length * largePerZone);
+    largeInst.castShadow = true;
+    largeInst.receiveShadow = true;
+
+    medInst = new THREE.InstancedMesh(rockGeoMed, rockMat, stoneZones.length * medPerZone);
+    medInst.castShadow = true;
+    medInst.receiveShadow = true;
+
+    smallInst = new THREE.InstancedMesh(rockGeoSmall, rockMat, stoneZones.length * smallPerZone);
+    smallInst.castShadow = false;
+    smallInst.receiveShadow = true;
   }
 
   for (let zi = 0; zi < hazards.length; zi++) {
@@ -1763,6 +1833,7 @@ function buildTerrainHazards(
       );
       const puddleMesh = new THREE.Mesh(geo, waterMat);
       puddleMesh.receiveShadow = true;
+      puddleMesh.renderOrder = 3;
       objects.push(puddleMesh);
     } else {
       const geo = buildConformedStripGeometry(
@@ -1772,53 +1843,128 @@ function buildTerrainHazards(
         h.heading,
         h.length,
         h.width,
-        0.036,
+        0.032,
         14,
         6
       );
       const bedMesh = new THREE.Mesh(geo, stoneBedMat);
       bedMesh.receiveShadow = true;
+      bedMesh.renderOrder = 2;
       objects.push(bedMesh);
 
-      if (stoneInst) {
-        const fx = -Math.sin(h.heading);
-        const fz = -Math.cos(h.heading);
-        const rx = Math.cos(h.heading);
-        const rz = -Math.sin(h.heading);
-        for (let k = 0; k < stonesPerZone; k++) {
-          const seedA = Math.sin((zi + 1) * 91.7 + k * 17.3) * 43758.5453;
-          const seedB = Math.sin((zi + 1) * 47.1 + k * 31.9) * 24634.6345;
+      const fx = -Math.sin(h.heading);
+      const fz = -Math.cos(h.heading);
+      const rx = Math.cos(h.heading);
+      const rz = -Math.sin(h.heading);
+
+      const populateTier = (
+        inst: THREE.InstancedMesh | null,
+        count: number,
+        seedSalt: number,
+        embedOffset: number,
+        sxMin: number,
+        sxRange: number,
+        syMin: number,
+        syRange: number,
+        getIdx: () => number,
+        incIdx: () => void
+      ) => {
+        if (!inst) return;
+        for (let k = 0; k < count; k++) {
+          const seedA = Math.sin((zi + 1) * 91.7 + k * 17.3 + seedSalt) * 43758.5453;
+          const seedB = Math.sin((zi + 1) * 47.1 + k * 31.9 + seedSalt * 1.7) * 24634.6345;
+          const seedC = Math.sin((zi + 1) * 23.4 + k * 53.1 + seedSalt * 2.3) * 19532.4123;
           const u = seedA - Math.floor(seedA);
           const v = seedB - Math.floor(seedB);
-          const lon = (u - 0.5) * (h.length * 0.92);
-          const lat = (v - 0.5) * (h.width * 0.88);
+          const w = seedC - Math.floor(seedC);
+
+          // Slightly organic ellipse clustering so rocks thin naturally toward ends & edges
+          const lon = (u - 0.5) * (h.length * 0.94);
+          const lat = (v - 0.5) * (h.width * 0.9);
           const sx = h.x + fx * lon + rx * lat;
           const sz = h.z + fz * lon + rz * lat;
-          const sy = sampleRideSurfaceHeight(city.elevation, city.roads, sx, sz) + 0.025;
+          const sy = sampleRideSurfaceHeight(city.elevation, city.roads, sx, sz) + embedOffset;
 
           dummy.position.set(sx, sy, sz);
-          dummy.rotation.set((u - 0.5) * 0.35, v * Math.PI * 2, (v - 0.5) * 0.35);
-          dummy.scale.set(0.8 + u * 0.9, 0.34 + v * 0.24, 0.85 + ((u + v) % 1) * 0.85);
+          dummy.rotation.set((u - 0.5) * 0.45, w * Math.PI * 2, (v - 0.5) * 0.45);
+          dummy.scale.set(
+            sxMin + u * sxRange,
+            syMin + v * syRange,
+            sxMin + w * sxRange
+          );
           dummy.updateMatrix();
-          stoneInst.setMatrixAt(stoneIdx, dummy.matrix);
+          const idx = getIdx();
+          inst.setMatrixAt(idx, dummy.matrix);
 
-          const tone = 0.36 + u * 0.22;
-          stoneColor.setRGB(tone + 0.04, tone + 0.01, tone - 0.03);
-          stoneInst.setColorAt(stoneIdx, stoneColor);
-          stoneIdx += 1;
+          // Natural mountain rock variation: warm ochre sandstone, weathered slate grey, dusty brown
+          if (w > 0.65) {
+            stoneColor.setRGB(0.56 + u * 0.16, 0.5 + u * 0.14, 0.42 + u * 0.1);
+          } else if (w > 0.3) {
+            const gVal = 0.44 + u * 0.18;
+            stoneColor.setRGB(gVal + 0.02, gVal + 0.01, gVal);
+          } else {
+            stoneColor.setRGB(0.46 + u * 0.14, 0.41 + u * 0.12, 0.34 + u * 0.1);
+          }
+          inst.setColorAt(idx, stoneColor);
+          incIdx();
         }
-      }
+      };
+
+      populateTier(
+        largeInst,
+        largePerZone,
+        1.1,
+        0.035,
+        0.85,
+        0.95,
+        0.52,
+        0.48,
+        () => largeIdx,
+        () => {
+          largeIdx += 1;
+        }
+      );
+      populateTier(
+        medInst,
+        medPerZone,
+        4.7,
+        0.028,
+        0.8,
+        0.85,
+        0.48,
+        0.42,
+        () => medIdx,
+        () => {
+          medIdx += 1;
+        }
+      );
+      populateTier(
+        smallInst,
+        smallPerZone,
+        8.3,
+        0.02,
+        0.75,
+        0.85,
+        0.45,
+        0.35,
+        () => smallIdx,
+        () => {
+          smallIdx += 1;
+        }
+      );
     }
   }
 
-  if (stoneInst) {
-    stoneInst.instanceMatrix.needsUpdate = true;
-    if (stoneInst.instanceColor) stoneInst.instanceColor.needsUpdate = true;
-    stoneInst.computeBoundingSphere();
-    objects.push(stoneInst);
+  for (const inst of [largeInst, medInst, smallInst]) {
+    if (inst) {
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      objects.push(inst);
+    }
   }
 
-  return { objects, textures };
+  return { objects, textures: outTextures };
 }
 
 export function buildCityScene(
@@ -1867,7 +2013,7 @@ export function buildCityScene(
 
   const { objects: hazardObjects, textures: hazardTextures } = buildTerrainHazards(
     city,
-    textures.dirtMap.anisotropy || 1
+    textures
   );
   for (const haz of hazardObjects) {
     group.add(haz);

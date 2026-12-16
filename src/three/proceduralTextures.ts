@@ -10,6 +10,9 @@ export interface ProceduralTextureSet {
   dirtMap: THREE.CanvasTexture;
   dirtNormalMap: THREE.DataTexture;
   dirtRoughnessMap: THREE.DataTexture;
+  dustPuffMap: THREE.CanvasTexture;
+  rockMap: THREE.CanvasTexture;
+  rockNormalMap: THREE.DataTexture;
   grassTuftMap: THREE.CanvasTexture;
   barkMap: THREE.CanvasTexture;
   pineNeedleMap: THREE.CanvasTexture;
@@ -259,7 +262,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   cyclewayMap.colorSpace = THREE.SRGBColorSpace;
   cyclewayMap.anisotropy = maxAnisotropy;
 
-  // 3b. Photoreal Packed Mountain Dirt Trail Texture + Normal Map + Roughness Map (768x768)
+  // 3b. Photoreal Packed Mountain Dirt Trail Texture + Feathered Alpha Verge + Normal/Roughness (768x768)
   const dirtSize = 768;
   const dirtCanvas = document.createElement('canvas');
   dirtCanvas.width = dirtSize;
@@ -271,6 +274,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   for (let y = 0; y < dirtSize; y++) {
     const v = y / dirtSize;
+    // Wavy organic outer border noise along the trail length so road never shows a straight polygon edge
+    const edgeNoiseL =
+      tileableValueNoise(0.21, v, 10, 71) * 0.065 +
+      tileableValueNoise(0.43, v, 28, 72) * 0.032;
+    const edgeNoiseR =
+      tileableValueNoise(0.79, v, 10, 73) * 0.065 +
+      tileableValueNoise(0.57, v, 28, 74) * 0.032;
+
     for (let x = 0; x < dirtSize; x++) {
       const u = x / dirtSize;
       const n = fbmTileable(u, v);
@@ -278,39 +289,47 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       const micro = tileableValueNoise(u, v, 110, 9);
       const pebble = hash2(x, y, 59);
 
-      // Prominent twin compacted MTB tire ruts + subtle center crown + soft outer dry-dust shoulders
-      const rutWobble = Math.sin(v * Math.PI * 4) * 0.015;
-      const rutL = Math.exp(-Math.pow((u - (0.34 + rutWobble)) * 12.5, 2));
-      const rutR = Math.exp(-Math.pow((u - (0.66 - rutWobble * 0.8)) * 12.5, 2));
-      const rutCenter = Math.exp(-Math.pow((u - 0.5) * 18, 2)) * 0.35;
+      // Twin compacted MTB tire ruts + subtle center ridge + wide dusty shoulders
+      const rutWobble = Math.sin(v * Math.PI * 4) * 0.014;
+      const rutL = Math.exp(-Math.pow((u - (0.37 + rutWobble)) * 12.5, 2));
+      const rutR = Math.exp(-Math.pow((u - (0.63 - rutWobble * 0.8)) * 12.5, 2));
+      const rutCenter = Math.exp(-Math.pow((u - 0.5) * 18, 2)) * 0.28;
       const rutDepth = Math.min(1, rutL + rutR + rutCenter);
-      const shoulderMask = Math.exp(-Math.pow(Math.min(u, 1 - u) * 10.5, 2));
+      const shoulderMask = Math.exp(-Math.pow(Math.max(0, Math.abs(u - 0.5) - 0.22) * 7.5, 2));
 
       // Washboard braking ripples inside ruts + granular gravel height
-      const washboard = Math.sin(v * Math.PI * 36 + u * 5) * 0.04 * rutDepth;
+      const washboard = Math.sin(v * Math.PI * 36 + u * 5) * 0.042 * rutDepth;
       const h =
         0.55 +
-        n * 0.28 +
-        micro * 0.18 +
-        pebble * 0.08 -
-        rutDepth * 0.32 +
-        shoulderMask * 0.16 +
+        n * 0.3 +
+        micro * 0.2 +
+        pebble * 0.09 -
+        rutDepth * 0.34 +
+        (1 - shoulderMask) * 0.14 +
         washboard;
       dirtHeight[y * dirtSize + x] = h;
 
-      // Packed clay in ruts is darker & slightly smoother (compacted), outer verges are dusty & matte
+      // Natural earthy mountain circuit palette: dusty warm taupe-brown earth, deeper compacted ruts, lighter sandy dust verges
+      const outerDry = Math.min(1, Math.max(0, (Math.abs(u - 0.5) - 0.2) * 3.8));
       const lum =
-        (118 + n * 44 + (streak - 0.5) * 18 + (micro - 0.5) * 28) * (1 - rutDepth * 0.22) +
-        shoulderMask * 26;
+        (124 + n * 38 + (streak - 0.5) * 18 + (micro - 0.5) * 28) * (1 - rutDepth * 0.24) +
+        outerDry * 18;
 
       const idx = (y * dirtSize + x) * 4;
-      dImg.data[idx] = Math.max(0, Math.min(255, Math.round(lum * 1.15)));
-      dImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(lum * 0.86)));
-      dImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(lum * 0.62)));
-      dImg.data[idx + 3] = 255;
+      dImg.data[idx] = Math.max(0, Math.min(255, Math.round(lum * 1.09)));
+      dImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(lum * 0.91)));
+      dImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(lum * 0.72)));
+
+      // Smooth organic alpha feathering along outer 22% borders so trail blends seamlessly into hillside grass
+      const distFromEdgeL = u - edgeNoiseL;
+      const distFromEdgeR = 1 - u - edgeNoiseR;
+      const edgeFadeDist = Math.min(distFromEdgeL, distFromEdgeR);
+      const tAlpha = Math.max(0, Math.min(1, (edgeFadeDist - 0.015) / 0.165));
+      const smoothAlpha = tAlpha * tAlpha * (3 - 2 * tAlpha);
+      dImg.data[idx + 3] = Math.round(smoothAlpha * 255);
 
       // Roughness: compacted tire tracks ~0.78, loose dusty edges ~0.97
-      const rVal = Math.round(Math.max(175, Math.min(250, 236 - rutDepth * 42 + micro * 16)));
+      const rVal = Math.round(Math.max(175, Math.min(250, 238 - rutDepth * 44 + micro * 16)));
       dirtRoughData[idx] = rVal;
       dirtRoughData[idx + 1] = rVal;
       dirtRoughData[idx + 2] = rVal;
@@ -319,29 +338,30 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   dCtx.putImageData(dImg, 0, 0);
 
-  // Scatter real trail pebbles, twigs & mineral grit across dirt surface & shoulders
-  for (let i = 0; i < 18000; i++) {
+  // Scatter trail pebbles, mineral grit & dry twigs while preserving the wavy feathered border alpha
+  dCtx.globalCompositeOperation = 'source-atop';
+  for (let i = 0; i < 20000; i++) {
     const x = hash2(i, 1, 51) * dirtSize;
     const y = hash2(i, 2, 52) * dirtSize;
     const tone = hash2(i, 3, 53);
-    const sz = tone > 0.92 ? 3.2 : tone > 0.72 ? 2.2 : 1.4;
+    const sz = tone > 0.92 ? 3.4 : tone > 0.72 ? 2.2 : 1.4;
     dCtx.fillStyle =
-      tone > 0.82
-        ? 'rgba(218, 192, 156, 0.42)'
-        : tone > 0.44
-        ? 'rgba(116, 82, 54, 0.36)'
-        : 'rgba(72, 48, 32, 0.34)';
+      tone > 0.84
+        ? 'rgba(208, 190, 164, 0.42)'
+        : tone > 0.46
+        ? 'rgba(104, 82, 60, 0.36)'
+        : 'rgba(68, 52, 38, 0.34)';
     dCtx.beginPath();
     dCtx.ellipse(x, y, sz, sz * 0.78, tone * 3.1, 0, Math.PI * 2);
     dCtx.fill();
 
-    // Emboss pebble micro-bump into heightfield for normal map catchlights
-    if (tone > 0.86) {
+    if (tone > 0.85) {
       const ix = Math.min(dirtSize - 1, Math.max(0, Math.floor(x)));
       const iy = Math.min(dirtSize - 1, Math.max(0, Math.floor(y)));
-      dirtHeight[iy * dirtSize + ix] += 0.22;
+      dirtHeight[iy * dirtSize + ix] += 0.24;
     }
   }
+  dCtx.globalCompositeOperation = 'source-over';
 
   const dirtMap = new THREE.CanvasTexture(dirtCanvas);
   dirtMap.wrapS = THREE.ClampToEdgeWrapping;
@@ -352,7 +372,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const dirtNormalMap = buildNormalFromHeightField(
     dirtHeight,
     dirtSize,
-    8.5,
+    9.2,
     maxAnisotropy,
     1,
     1,
@@ -364,6 +384,71 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dirtRoughnessMap.wrapT = THREE.RepeatWrapping;
   dirtRoughnessMap.anisotropy = maxAnisotropy;
   dirtRoughnessMap.needsUpdate = true;
+
+  // 3b-ii. Soft volumetric trail dust puff texture (128x128)
+  const puffCanvas = document.createElement('canvas');
+  puffCanvas.width = 128;
+  puffCanvas.height = 128;
+  const pfCtx = puffCanvas.getContext('2d')!;
+  const pfImg = pfCtx.createImageData(128, 128);
+  for (let y = 0; y < 128; y++) {
+    const dy = (y - 64) / 64;
+    for (let x = 0; x < 128; x++) {
+      const dx = (x - 64) / 64;
+      const r = Math.hypot(dx, dy);
+      const wisp = tileableValueNoise(x / 128, y / 128, 6, 88) * 0.34;
+      const radial = Math.max(0, 1 - (r + wisp * 0.55));
+      const soft = radial * radial * (3 - 2 * radial);
+      const idx = (y * 128 + x) * 4;
+      pfImg.data[idx] = 232;
+      pfImg.data[idx + 1] = 214;
+      pfImg.data[idx + 2] = 188;
+      pfImg.data[idx + 3] = Math.round(soft * 215);
+    }
+  }
+  pfCtx.putImageData(pfImg, 0, 0);
+  const dustPuffMap = new THREE.CanvasTexture(puffCanvas);
+  dustPuffMap.colorSpace = THREE.SRGBColorSpace;
+
+  // 3b-iii. Granite & Sandstone Mountain Rock Albedo + Normal Map (256x256)
+  const rockSize = 256;
+  const rockCanvas = document.createElement('canvas');
+  rockCanvas.width = rockSize;
+  rockCanvas.height = rockSize;
+  const rkCtx = rockCanvas.getContext('2d')!;
+  const rkImg = rkCtx.createImageData(rockSize, rockSize);
+  const rockHeight = new Float32Array(rockSize * rockSize);
+  for (let y = 0; y < rockSize; y++) {
+    const v = y / rockSize;
+    for (let x = 0; x < rockSize; x++) {
+      const u = x / rockSize;
+      const coarse = tileableValueNoise(u, v, 8, 141);
+      const med = tileableValueNoise(u, v, 24, 142);
+      const grain = hash2(x, y, 143);
+      const crack = Math.abs(tileableValueNoise(u, v, 12, 144) - 0.5) < 0.035 ? -0.25 : 0;
+      const h = coarse * 0.52 + med * 0.32 + grain * 0.16 + crack;
+      rockHeight[y * rockSize + x] = h;
+      const base = 132 + h * 76 + (grain - 0.5) * 26;
+      const idx = (y * rockSize + x) * 4;
+      rkImg.data[idx] = Math.max(0, Math.min(255, Math.round(base * 1.02)));
+      rkImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(base * 0.99)));
+      rkImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(base * 0.94)));
+      rkImg.data[idx + 3] = 255;
+    }
+  }
+  rkCtx.putImageData(rkImg, 0, 0);
+  const rockMap = new THREE.CanvasTexture(rockCanvas);
+  rockMap.wrapS = THREE.RepeatWrapping;
+  rockMap.wrapT = THREE.RepeatWrapping;
+  rockMap.colorSpace = THREE.SRGBColorSpace;
+  rockMap.anisotropy = maxAnisotropy;
+
+  const rockNormalMap = buildNormalFromHeightField(
+    rockHeight,
+    rockSize,
+    7.2,
+    maxAnisotropy
+  );
 
   // 3c. Track-Edge Wild Grass & Weed Tuft Alpha Texture (256x256)
   const grassCanvas = document.createElement('canvas');
@@ -574,6 +659,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     dirtMap,
     dirtNormalMap,
     dirtRoughnessMap,
+    dustPuffMap,
+    rockMap,
+    rockNormalMap,
     grassTuftMap,
     barkMap,
     pineNeedleMap,
@@ -591,6 +679,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       dirtMap.dispose();
       dirtNormalMap.dispose();
       dirtRoughnessMap.dispose();
+      dustPuffMap.dispose();
+      rockMap.dispose();
+      rockNormalMap.dispose();
       grassTuftMap.dispose();
       barkMap.dispose();
       pineNeedleMap.dispose();
