@@ -68,10 +68,12 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
     const directUrl = typeof window !== 'undefined' ? window.location.href : '';
 
     return (
-      <div className="space-y-3 bg-slate-900/80 border border-white/10 rounded-xl p-4 text-center">
+      <div className="space-y-3 bg-white/[0.03] border border-white/10 p-4 text-center">
         <Users className="w-6 h-6 text-amber-400 mx-auto" />
         <div className="space-y-1">
-          <div className="text-sm font-semibold text-white">Inicia sesión para Multijugador</div>
+          <div className="text-sm font-display font-semibold uppercase tracking-wider text-white">
+            Inicia sesión para Multijugador
+          </div>
           <p className="text-xs text-slate-400 leading-relaxed">
             Conecta tu cuenta de Google para guardar tus monedas de oro, desbloqueos de tienda y competir en salas de 3, 6, 9 o 12 jugadores.
           </p>
@@ -80,7 +82,7 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
           </p>
         </div>
         {errorMsg && (
-          <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 rounded-lg px-3 py-2 text-left break-words">
+          <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 px-3 py-2 text-left break-words">
             {errorMsg}
           </div>
         )}
@@ -88,7 +90,7 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
           type="button"
           onClick={onSignIn}
           disabled={busy}
-          className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-colors"
+          className="w-full py-2.5 px-4 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-display font-bold text-xs uppercase tracking-wider transition-colors"
         >
           {busy ? 'Abriendo Google...' : 'Entrar con Google'}
         </button>
@@ -97,9 +99,9 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
             href={directUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full py-2 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/15 font-semibold text-[11px] rounded-xl transition-colors flex items-center justify-center gap-1.5"
+            className="w-full py-2 px-3 bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/12 font-semibold text-[11px] transition-colors flex items-center justify-center gap-1.5"
           >
-            <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
+            <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
             Si no abre Google, abrir en pestaña directa
           </a>
         )}
@@ -303,9 +305,9 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
     <div className="space-y-3">
       {/* Phase selector (3 / 6 / 9 / 12) */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400">
           <span>Fase Multijugador</span>
-          <span className="text-amber-400 font-semibold">Entrada: 1,000 monedas</span>
+          <span className="text-amber-400 font-mono font-semibold">1,000 MONEDAS</span>
         </div>
         <div className="grid grid-cols-4 gap-1.5">
           {PHASE_OPTIONS.map((ph) => {
@@ -315,25 +317,25 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
                 key={ph.size}
                 type="button"
                 onClick={() => onSelectPhase(ph.size)}
-                className={`py-2 px-1 rounded-lg border text-xs font-bold transition-colors tabular-nums ${
+                className={`py-2 px-1 border text-xs font-mono font-bold transition-colors tabular-nums ${
                   active
-                    ? 'bg-amber-500 text-slate-950 border-amber-400'
-                    : 'bg-slate-900 text-slate-300 border-white/10 hover:border-white/25'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-white/[0.03] text-slate-300 border-white/12 hover:border-white/25'
                 }`}
               >
-                {ph.size} Jug.
+                {ph.size} JUG.
               </button>
             );
           })}
         </div>
-        <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 rounded-lg px-2.5 py-1.5">
+        <div className="text-[11px] text-slate-200 bg-white/[0.03] border border-white/10 px-2.5 py-1.5">
           {activePhase.winnersLabel} monedas de oro
         </div>
       </div>
 
       {/* Team selector */}
       <div className="space-y-1.5">
-        <div className="text-xs text-slate-400">Elige tu Equipo</div>
+        <div className="text-[11px] uppercase tracking-wider text-slate-400">Elige tu Equipo</div>
         <div className="grid grid-cols-3 gap-1.5">
           {(Object.keys(TEAM_CONFIG) as TeamId[]).map((tid) => {
             const t = TEAM_CONFIG[tid];
@@ -343,10 +345,10 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
                 key={tid}
                 type="button"
                 onClick={() => onSelectTeam(tid)}
-                className={`px-2 py-2 rounded-lg border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+                className={`px-2 py-2 border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 ${
                   active
-                    ? `bg-slate-800 ${t.borderClass} text-white`
-                    : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'
+                    ? `bg-white/[0.08] ${t.borderClass} text-white`
+                    : 'bg-white/[0.02] border-white/12 text-slate-400 hover:text-white'
                 }`}
               >
                 <span
@@ -361,7 +363,7 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
       </div>
 
       {errorMsg && (
-        <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 rounded-lg px-3 py-2">
+        <div className="text-xs text-rose-300 bg-rose-950/70 border border-rose-500/40 px-3 py-2">
           {errorMsg}
         </div>
       )}
@@ -370,13 +372,13 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
         type="button"
         disabled={busy || coins < MULTIPLAYER_ENTRY_COST}
         onClick={onCreateRoom}
-        className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-colors"
+        className="w-full py-2.5 px-4 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-display font-bold text-xs uppercase tracking-[0.12em] transition-colors"
       >
         {busy
           ? 'Creando Sala...'
           : coins < MULTIPLAYER_ENTRY_COST
           ? 'Necesitas 1,000 monedas para participar'
-          : `Crear Sala · Fase ${selectedPhase} Jugadores`}
+          : `Crear Sala · ${selectedPhase} Jugadores`}
       </button>
 
       {/* Join by room code */}
@@ -392,12 +394,12 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
           value={roomCodeInput}
           onChange={(e) => setRoomCodeInput(e.target.value)}
           placeholder="Código de sala (ej. 4K9A2B)"
-          className="flex-1 min-w-0 bg-slate-900 border border-white/15 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none uppercase font-mono"
+          className="flex-1 min-w-0 bg-white/[0.04] border border-white/15 focus:border-amber-400 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none uppercase font-mono"
         />
         <button
           type="submit"
           disabled={busy || !roomCodeInput.trim()}
-          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 border border-white/15 font-semibold text-xs rounded-lg shrink-0 transition-colors"
+          className="px-3 py-1.5 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-50 text-slate-100 border border-white/15 font-semibold text-xs shrink-0 transition-colors"
         >
           Entrar
         </button>
@@ -406,27 +408,27 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
       {/* Open waiting rooms across all phases */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] text-slate-400">
-          <span>Salas abiertas en línea ({sortedRooms.length})</span>
+          <span>Salas abiertas ({sortedRooms.length})</span>
           <span className="text-slate-500">Todas las fases</span>
         </div>
         {sortedRooms.length === 0 ? (
-          <div className="text-xs text-slate-500 bg-slate-900/60 border border-white/10 rounded-lg px-3 py-2.5 text-center">
-            No hay salas en espera activas ahora mismo. Crea una sala y comparte el código con los demás jugadores.
+          <div className="text-xs text-slate-500 bg-white/[0.02] border border-white/10 px-3 py-2.5 text-center">
+            No hay salas en espera activas ahora mismo. Crea una sala y comparte el código.
           </div>
         ) : (
-          <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
+          <div className="space-y-2 max-h-40 overflow-y-auto pr-0.5">
             {sortedRooms.map((room) => {
               const code = getRoomCode(room.id);
               const isFull = room.playerCount >= room.phaseSize;
               return (
                 <div
                   key={room.id}
-                  className="flex items-center justify-between gap-2 bg-slate-900 border border-white/10 rounded-lg px-3 py-2"
+                  className="flex items-center justify-between gap-2 bg-white/[0.03] border border-white/10 px-3 py-2"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 shrink-0">
-                        {room.phaseSize} Jug.
+                      <span className="text-[10px] font-mono font-bold text-amber-300 shrink-0">
+                        {room.phaseSize} JUG.
                       </span>
                       <span className="text-[11px] font-mono font-bold text-slate-200 truncate">
                         #{code}
@@ -440,7 +442,7 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
                     type="button"
                     disabled={busy || isFull}
                     onClick={() => onJoinRoom(room)}
-                    className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-lg shrink-0"
+                    className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-display font-bold text-[11px] uppercase tracking-wider shrink-0"
                   >
                     {isFull ? 'Llena' : 'Unirse'}
                   </button>

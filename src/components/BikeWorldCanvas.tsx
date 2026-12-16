@@ -2054,13 +2054,13 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
       if (menuOpen) {
         const isCompactMobile = window.innerWidth < 768;
-        // Gentle 3/4 rear-right hero camera looking past the rider down the trail toward the INICIO arch
-        const orbitAngle = st.heading + 0.36 + Math.sin(elapsed * 0.28) * 0.16;
+        // Heroic 3/4 rear-drive-side showcase camera displaying frame, suspension, drivetrain & trail arch
+        const orbitAngle = st.heading + 0.64 + Math.sin(elapsed * 0.24) * 0.14;
         const orbitDist = isCompactMobile
           ? camera.aspect < 0.72
-            ? 4.65
-            : 4.15
-          : 3.95;
+            ? 4.35
+            : 3.85
+          : 3.25;
         const rawX = st.x + Math.sin(orbitAngle) * orbitDist;
         const rawZ = st.z + Math.cos(orbitAngle) * orbitDist;
         const groundAtCam = Math.max(
@@ -2068,8 +2068,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           sampleBenchTerrainHeight(currentCity.elevation, currentCity.roads, rawX, rawZ)
         );
         const camY = isCompactMobile
-          ? Math.max(st.y + 1.48, groundAtCam + 0.95)
-          : Math.max(st.y + 1.56, groundAtCam + 1.05);
+          ? Math.max(st.y + 1.42, groundAtCam + 0.92)
+          : Math.max(st.y + 1.44, groundAtCam + 0.98);
         _camTargetPos.set(rawX, camY, rawZ);
 
         camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 6.5, dt);
@@ -2078,14 +2078,14 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
         if (isCompactMobile) {
           // On phone/portrait, look slightly below the bike so the rider and arch frame cleanly above the menu
-          _camLookAt.set(st.x + forwardX * 0.9, st.y + 0.35, st.z + forwardZ * 0.9);
+          _camLookAt.set(st.x + forwardX * 0.85, st.y + 0.42, st.z + forwardZ * 0.85);
         } else {
           _menuForward.set(st.x - camera.position.x, 0, st.z - camera.position.z).normalize();
           _menuRight.crossVectors(_menuForward, _upVec).normalize();
-          // Shift lookAt slightly left and forward so rider sits in the open right showcase facing the trail arch
+          // Shift lookAt slightly left so rider & bike sit cleanly framed in the open right showcase stage
           _camLookAt
-            .set(st.x + forwardX * 1.45, st.y + 1.05, st.z + forwardZ * 1.45)
-            .addScaledVector(_menuRight, -0.82);
+            .set(st.x + forwardX * 0.95, st.y + 0.92, st.z + forwardZ * 0.95)
+            .addScaledVector(_menuRight, -0.58);
         }
         camera.lookAt(_camLookAt);
       } else if (camMode === 'first-person') {

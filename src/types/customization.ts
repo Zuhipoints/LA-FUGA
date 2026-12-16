@@ -200,8 +200,8 @@ export const RIDER_PRESETS: RiderPreset[] = [
     hairColor: '#181414',
     hasStubble: true,
     helmetColor: '#151922',
-    visorColor: '#0f172a',
-    helmetStyle: 'urban',
+    visorColor: '#0284c7',
+    helmetStyle: 'enduro',
   },
   {
     id: 'valeria',
