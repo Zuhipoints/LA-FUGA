@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type {
   BikeTelemetry,
   CameraMode,
@@ -242,33 +245,33 @@ const LIGHTING_PRESETS: Record<
   }
 > = {
   morning: {
-    skyHex: 0xb9daf2,
-    fogDensity: 0.00112,
-    sunColor: 0xfff6e2,
-    sunIntensity: 2.25,
-    sunPos: [95, 130, 75],
+    skyHex: 0xebd9be,
+    fogDensity: 0.00125,
+    sunColor: 0xffdfb3,
+    sunIntensity: 2.65,
+    sunPos: [76, 62, -152],
     hemiSky: 0x9ecdf2,
-    hemiGround: 0x5c4938,
-    hemiIntensity: 0.88,
-    exposure: 1.06,
+    hemiGround: 0x6b4f39,
+    hemiIntensity: 0.92,
+    exposure: 1.08,
   },
   sunset: {
-    skyHex: 0xd98b6c,
-    fogDensity: 0.00145,
+    skyHex: 0xe39e74,
+    fogDensity: 0.00148,
     sunColor: 0xffa45b,
-    sunIntensity: 1.95,
-    sunPos: [-130, 48, 80],
+    sunIntensity: 2.15,
+    sunPos: [-133, 36, -115],
     hemiSky: 0xf4a27e,
     hemiGround: 0x3a2a28,
-    hemiIntensity: 0.74,
-    exposure: 1.02,
+    hemiIntensity: 0.78,
+    exposure: 1.04,
   },
   night: {
     skyHex: 0x101a30,
     fogDensity: 0.00185,
     sunColor: 0x9ab8ff,
     sunIntensity: 0.85,
-    sunPos: [70, 110, -80],
+    sunPos: [70, 102, -82],
     hemiSky: 0x2b3e66,
     hemiGround: 0x10131c,
     hemiIntensity: 0.56,
@@ -349,6 +352,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
   const sceneRefs = useRef<{
     scene: THREE.Scene;
     renderer: THREE.WebGLRenderer;
+    composer: EffectComposer | null;
     camera: THREE.PerspectiveCamera;
     sunLight: THREE.DirectionalLight;
     hemiLight: THREE.HemisphereLight;
@@ -414,13 +418,16 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       return;
     }
 
+    const initialLight = LIGHTING_PRESETS[timeOfDayRef.current];
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = initialLight.exposure;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
-    renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = container.clientHeight || window.innerHeight;
+    renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -438,18 +445,51 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
-    const initialLight = LIGHTING_PRESETS[timeOfDayRef.current];
     scene.background = new THREE.Color(initialLight.skyHex);
     const fog = new THREE.FogExp2(initialLight.skyHex, initialLight.fogDensity);
     scene.fog = fog;
 
+    // Build an outdoor procedural sky+ground environment map so metallic bike tubes, rotors, and water reflect golden horizon & blue sky
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(20, 24, 16);
+    const envMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: `
+        varying vec3 vPos;
+        void main() {
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vPos;
+        void main() {
+          vec3 d = normalize(vPos);
+          float h = d.y;
+          vec3 skyTop = vec3(0.18, 0.42, 0.72);
+          vec3 horizon = vec3(0.95, 0.84, 0.68);
+          vec3 ground = vec3(0.28, 0.22, 0.16);
+          vec3 col = h >= 0.0
+            ? mix(horizon, skyTop, pow(clamp(h, 0.0, 1.0), 0.55))
+            : mix(horizon * 0.7, ground, smoothstep(0.0, -0.35, h));
+          float sunDot = max(dot(d, normalize(vec3(0.42, 0.34, -0.84))), 0.0);
+          col += vec3(1.0, 0.85, 0.62) * pow(sunDot, 22.0) * 1.4;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const envDome = new THREE.Mesh(envGeo, envMat);
+    envScene.add(envDome);
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = pmremGenerator.fromScene(envScene, 0.03).texture;
+    scene.environmentIntensity = 1.12;
     pmremGenerator.dispose();
+    envGeo.dispose();
+    envMat.dispose();
 
     const camera = new THREE.PerspectiveCamera(
       62,
-      (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
+      initW / initH,
       0.25,
       1800
     );
@@ -467,22 +507,39 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     const sunLight = new THREE.DirectionalLight(initialLight.sunColor, initialLight.sunIntensity);
     sunLight.position.set(...initialLight.sunPos);
     sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(isSoftwareGl ? 1024 : 2048, isSoftwareGl ? 1024 : 2048);
     sunLight.shadow.camera.near = 5;
-    sunLight.shadow.camera.far = 280;
-    const d = 76;
+    sunLight.shadow.camera.far = 290;
+    const d = 58;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0006;
-    sunLight.shadow.normalBias = 0.03;
+    sunLight.shadow.radius = 2.4;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.025;
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0xcbd5e1, 0.35);
-    rimLight.position.set(-80, 50, -90);
+    const rimLight = new THREE.DirectionalLight(0xbcd3eb, 0.36);
+    rimLight.position.set(-80, 50, 90);
     scene.add(rimLight);
+
+    let composer: EffectComposer | null = null;
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+      composer.setSize(initW, initH);
+      composer.addPass(new RenderPass(scene, camera));
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(initW, initH),
+        0.2,
+        0.55,
+        0.88
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    }
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const textures = createProceduralTextures(maxAniso);
@@ -673,6 +730,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     sceneRefs.current = {
       scene,
       renderer,
+      composer,
       camera,
       sunLight,
       hemiLight,
@@ -775,6 +833,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer?.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
 
@@ -1959,12 +2018,13 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
       if (menuOpen) {
         const isCompactMobile = window.innerWidth < 768;
-        const orbitAngle = st.heading + elapsed * 0.34 + 0.68;
+        // Gentle 3/4 rear-right hero camera looking past the rider down the trail toward the INICIO arch
+        const orbitAngle = st.heading + 0.36 + Math.sin(elapsed * 0.28) * 0.16;
         const orbitDist = isCompactMobile
           ? camera.aspect < 0.72
-            ? 5.35
-            : 4.75
-          : 4.7;
+            ? 4.65
+            : 4.15
+          : 3.95;
         const rawX = st.x + Math.sin(orbitAngle) * orbitDist;
         const rawZ = st.z + Math.cos(orbitAngle) * orbitDist;
         const groundAtCam = Math.max(
@@ -1972,8 +2032,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           sampleBenchTerrainHeight(currentCity.elevation, currentCity.roads, rawX, rawZ)
         );
         const camY = isCompactMobile
-          ? Math.max(st.y + 1.55, groundAtCam + 1.05)
-          : Math.max(st.y + 1.72, groundAtCam + 1.1);
+          ? Math.max(st.y + 1.48, groundAtCam + 0.95)
+          : Math.max(st.y + 1.56, groundAtCam + 1.05);
         _camTargetPos.set(rawX, camY, rawZ);
 
         camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, 6.5, dt);
@@ -1981,13 +2041,15 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, 6.5, dt);
 
         if (isCompactMobile) {
-          // On phone/portrait, look slightly below the bike so the bike frames in the open top half above the menu
-          _camLookAt.set(st.x, st.y + 0.14, st.z);
+          // On phone/portrait, look slightly below the bike so the rider and arch frame cleanly above the menu
+          _camLookAt.set(st.x + forwardX * 0.9, st.y + 0.35, st.z + forwardZ * 0.9);
         } else {
           _menuForward.set(st.x - camera.position.x, 0, st.z - camera.position.z).normalize();
           _menuRight.crossVectors(_menuForward, _upVec).normalize();
-          // Shift lookAt left so the bike centers cleanly inside the open right showcase stage on desktop
-          _camLookAt.set(st.x, st.y + 0.85, st.z).addScaledVector(_menuRight, -0.78);
+          // Shift lookAt slightly left and forward so rider sits in the open right showcase facing the trail arch
+          _camLookAt
+            .set(st.x + forwardX * 1.45, st.y + 1.05, st.z + forwardZ * 1.45)
+            .addScaledVector(_menuRight, -0.82);
         }
         camera.lookAt(_camLookAt);
       } else if (camMode === 'first-person') {
@@ -2133,7 +2195,11 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         camera.updateProjectionMatrix();
       }
 
-      renderer.render(scene, camera);
+      if (composer && !isSoftwareGl) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       // Emit React HUD telemetry at ~10Hz so React never slows the 3D render loop
       if (elapsed - lastHudEmit > 0.1) {
@@ -2269,6 +2335,8 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         sceneRefs.current.remoteRigs.clear();
       }
       textures.dispose();
+      composer?.dispose();
+      scene.environment?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

@@ -69,25 +69,26 @@ function createBarrierBannerTexture(maxAnisotropy: number): THREE.CanvasTexture 
   canvas.height = 64;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = '#eab308';
   ctx.fillRect(0, 0, 256, 64);
 
-  // Diagonal amber/crimson racing chevrons
-  ctx.fillStyle = '#f59e0b';
+  // Diagonal dark charcoal/black hazard stripes like real MTB trail tape
+  ctx.fillStyle = '#18181b';
   for (let x = -64; x < 320; x += 48) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x + 24, 0);
-    ctx.lineTo(x + 48, 64);
-    ctx.lineTo(x + 24, 64);
+    ctx.lineTo(x + 22, 0);
+    ctx.lineTo(x + 44, 64);
+    ctx.lineTo(x + 22, 64);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Dark border top & bottom
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, 256, 7);
-  ctx.fillRect(0, 57, 256, 7);
+  // Subtle fabric crease highlight along top/bottom edge
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(0, 0, 256, 4);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  ctx.fillRect(0, 60, 256, 4);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -213,11 +214,11 @@ export function buildRouteBarriers(
           const pitch = -Math.atan2(segDy, segHoriz);
           rails.push({
             mx,
-            my: (prevPost.y + currPost.y) * 0.5 + 0.78,
+            my: (prevPost.y + currPost.y) * 0.5 + 0.88,
             mz,
             yaw,
             pitch,
-            length: segLen + 0.16,
+            length: segLen + 0.08,
           });
         }
       }
@@ -228,22 +229,24 @@ export function buildRouteBarriers(
   const objects: THREE.Object3D[] = [];
 
   if (posts.length > 0) {
-    const postGeo = new THREE.CylinderGeometry(0.08, 0.095, 1.45, 7);
-    postGeo.translate(0, 0.56, 0);
+    // Weathered wooden trail stakes with natural slight lean variation
+    const postGeo = new THREE.CylinderGeometry(0.058, 0.072, 1.32, 7);
+    postGeo.translate(0, 0.52, 0);
     const postMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      metalness: 0.65,
-      roughness: 0.4,
+      color: 0x6b4d35,
+      metalness: 0.02,
+      roughness: 0.92,
     });
     const postInst = new THREE.InstancedMesh(postGeo, postMat, posts.length);
-    postInst.castShadow = false;
+    postInst.castShadow = true;
     postInst.receiveShadow = true;
 
     const dummy = new THREE.Object3D();
     posts.forEach((p, idx) => {
+      const lean = Math.sin(p.x * 0.9 + p.z * 0.7) * 0.045;
       dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
+      dummy.rotation.set(lean, (idx * 0.8) % (Math.PI * 2), -lean * 0.6);
+      dummy.scale.set(1, 0.94 + ((idx * 7) % 10) * 0.014, 1);
       dummy.updateMatrix();
       postInst.setMatrixAt(idx, dummy.matrix);
     });
@@ -253,16 +256,17 @@ export function buildRouteBarriers(
   }
 
   if (rails.length > 0) {
-    const railGeo = new THREE.BoxGeometry(0.09, 0.44, 1.0);
+    // Taut MTB race hazard tape strung neatly between wooden stakes
+    const railGeo = new THREE.BoxGeometry(0.024, 0.145, 1.0);
     const bannerTex = createBarrierBannerTexture(maxAnisotropy);
     const railMat = new THREE.MeshStandardMaterial({
       map: bannerTex,
-      roughness: 0.5,
-      metalness: 0.12,
+      roughness: 0.58,
+      metalness: 0.05,
     });
 
     const railInst = new THREE.InstancedMesh(railGeo, railMat, rails.length);
-    railInst.castShadow = false;
+    railInst.castShadow = true;
     railInst.receiveShadow = true;
 
     const dummy = new THREE.Object3D();

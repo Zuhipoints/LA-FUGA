@@ -370,7 +370,9 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
     if (merged) {
       const mat = new THREE.MeshStandardMaterial({
         map: textures.asphaltMap,
-        roughness: 0.85,
+        normalMap: textures.asphaltNormalMap,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughness: 0.84,
         metalness: 0.04,
         polygonOffset: true,
         polygonOffsetFactor: -2,
@@ -424,7 +426,10 @@ function buildRoadsMeshes(city: CityWorldData, textures: ProceduralTextureSet): 
     if (merged) {
       const mat = new THREE.MeshStandardMaterial({
         map: textures.dirtMap,
-        roughness: 0.94,
+        normalMap: textures.dirtNormalMap,
+        normalScale: new THREE.Vector2(1.65, 1.65),
+        roughnessMap: textures.dirtRoughnessMap,
+        roughness: 0.96,
         metalness: 0.01,
         polygonOffset: true,
         polygonOffsetFactor: -4,
@@ -617,7 +622,25 @@ function isSpotClearForNature(
   return true;
 }
 
-function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
+function perturbOrganicFoliageGeometry(geo: THREE.BufferGeometry, amount: number, seedOffset: number): void {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n =
+      Math.sin(x * 3.7 + y * 2.9 + seedOffset) *
+      Math.cos(z * 3.3 - y * 2.1 + seedOffset * 0.7);
+    const scale = 1 + n * amount;
+    pos.setXYZ(i, x * scale, y * (1 + n * amount * 0.45), z * scale);
+  }
+  geo.computeVertexNormals();
+}
+
+function buildInstancedTrees(
+  city: CityWorldData,
+  textures: ProceduralTextureSet
+): THREE.Object3D[] {
   const treePositions: Array<{ x: number; y: number; z: number; scale: number; tint: number }> = [];
   const bushPositions: Array<{ x: number; y: number; z: number; scale: number; tint: number }> = [];
   const parks = city.areas.filter((a) => a.kind === 'park');
@@ -784,13 +807,21 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
 
   const objects: THREE.Object3D[] = [];
   const trunkMat = new THREE.MeshStandardMaterial({
-    color: 0x523929,
-    roughness: 0.94,
+    color: 0x8f755d,
+    map: textures.barkMap,
+    roughness: 0.95,
     metalness: 0.0,
   });
-  const canopyMat = new THREE.MeshStandardMaterial({
+  const broadCanopyMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
+    map: textures.leafCanopyMap,
     roughness: 0.88,
+    metalness: 0.01,
+  });
+  const pineCanopyMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.pineNeedleMap,
+    roughness: 0.9,
     metalness: 0.01,
   });
 
@@ -798,18 +829,23 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
   const color = new THREE.Color();
 
   if (broadTrees.length > 0) {
-    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.36, 3.6, 6);
-    trunkGeo.translate(0, 1.7, 0);
+    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.36, 3.8, 7);
+    trunkGeo.translate(0, 1.8, 0);
 
-    const lowGeo = new THREE.IcosahedronGeometry(1.95, 1);
-    lowGeo.scale(1.15, 0.78, 1.1);
-    lowGeo.translate(0.18, 4.1, -0.1);
-    const midGeo = new THREE.IcosahedronGeometry(1.55, 1);
-    midGeo.scale(1.06, 0.86, 1.12);
-    midGeo.translate(-0.22, 5.2, 0.15);
-    const topGeo = new THREE.IcosahedronGeometry(1.12, 1);
-    topGeo.scale(1.0, 0.9, 1.0);
-    topGeo.translate(0.05, 6.25, 0.0);
+    const lowGeo = new THREE.IcosahedronGeometry(2.0, 2);
+    lowGeo.scale(1.18, 0.76, 1.12);
+    perturbOrganicFoliageGeometry(lowGeo, 0.16, 1.2);
+    lowGeo.translate(0.18, 4.15, -0.1);
+
+    const midGeo = new THREE.IcosahedronGeometry(1.58, 2);
+    midGeo.scale(1.08, 0.84, 1.14);
+    perturbOrganicFoliageGeometry(midGeo, 0.16, 2.7);
+    midGeo.translate(-0.24, 5.28, 0.16);
+
+    const topGeo = new THREE.IcosahedronGeometry(1.16, 2);
+    topGeo.scale(1.02, 0.88, 1.02);
+    perturbOrganicFoliageGeometry(topGeo, 0.15, 4.1);
+    topGeo.translate(0.06, 6.32, 0.0);
 
     const mergedCanopyGeo = mergeGeometries([lowGeo, midGeo, topGeo], false);
     lowGeo.dispose();
@@ -818,8 +854,9 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
 
     if (mergedCanopyGeo) {
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, broadTrees.length);
-      const canopies = new THREE.InstancedMesh(mergedCanopyGeo, canopyMat, broadTrees.length);
-      trunks.castShadow = false;
+      const canopies = new THREE.InstancedMesh(mergedCanopyGeo, broadCanopyMat, broadTrees.length);
+      trunks.castShadow = true;
+      trunks.receiveShadow = true;
       canopies.castShadow = true;
       canopies.receiveShadow = true;
 
@@ -831,15 +868,15 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
           (i * 1.37) % (Math.PI * 2),
           ((t.tint * 3.1) % 1 - 0.5) * 0.06
         );
-        dummy.scale.set(t.scale, t.scale * (0.92 + t.tint * 0.24), t.scale);
+        dummy.scale.set(t.scale, t.scale * (0.94 + t.tint * 0.25), t.scale);
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
         canopies.setMatrixAt(i, dummy.matrix);
 
-        // Deep olive/chaparral hillside tones
-        const hue = 0.26 + (t.tint - 0.5) * 0.06;
-        const sat = 0.36 + t.tint * 0.14;
-        const light = 0.22 + t.tint * 0.09;
+        // Warm sun-kissed olive & chaparral foliage variation
+        const hue = 0.23 + (t.tint - 0.5) * 0.06;
+        const sat = 0.42 + t.tint * 0.16;
+        const light = 0.48 + t.tint * 0.16;
         color.setHSL(hue, sat, light);
         canopies.setColorAt(i, color);
       }
@@ -854,24 +891,33 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
   }
 
   if (pineTrees.length > 0) {
-    const pTrunkGeo = new THREE.CylinderGeometry(0.14, 0.28, 4.2, 6);
-    pTrunkGeo.translate(0, 2.0, 0);
+    const pTrunkGeo = new THREE.CylinderGeometry(0.12, 0.3, 4.8, 7);
+    pTrunkGeo.translate(0, 2.3, 0);
 
-    const tier1 = new THREE.ConeGeometry(1.75, 2.9, 7);
-    tier1.translate(0, 4.0, 0);
-    const tier2 = new THREE.ConeGeometry(1.38, 2.6, 7);
-    tier2.translate(0, 5.7, 0);
-    const tier3 = new THREE.ConeGeometry(0.92, 2.1, 7);
-    tier3.translate(0, 7.2, 0);
-    const mergedPineGeo = mergeGeometries([tier1, tier2, tier3], false);
-    tier1.dispose();
-    tier2.dispose();
-    tier3.dispose();
+    // 5 organic irregular pine needle tiers for tall mountain conifer silhouette
+    const pineTiers: THREE.BufferGeometry[] = [];
+    const tierSpecs: Array<[number, number, number]> = [
+      [2.15, 2.5, 3.6],
+      [1.82, 2.35, 5.0],
+      [1.46, 2.2, 6.3],
+      [1.08, 1.95, 7.5],
+      [0.68, 1.65, 8.6],
+    ];
+    for (let ti = 0; ti < tierSpecs.length; ti++) {
+      const [rad, h, ty] = tierSpecs[ti];
+      const cone = new THREE.ConeGeometry(rad, h, 10, 2);
+      perturbOrganicFoliageGeometry(cone, 0.14, ti * 1.7 + 0.5);
+      cone.translate(0, ty, 0);
+      pineTiers.push(cone);
+    }
+    const mergedPineGeo = mergeGeometries(pineTiers, false);
+    pineTiers.forEach((g) => g.dispose());
 
     if (mergedPineGeo) {
       const pTrunks = new THREE.InstancedMesh(pTrunkGeo, trunkMat, pineTrees.length);
-      const pCanopies = new THREE.InstancedMesh(mergedPineGeo, canopyMat, pineTrees.length);
-      pTrunks.castShadow = false;
+      const pCanopies = new THREE.InstancedMesh(mergedPineGeo, pineCanopyMat, pineTrees.length);
+      pTrunks.castShadow = true;
+      pTrunks.receiveShadow = true;
       pCanopies.castShadow = true;
       pCanopies.receiveShadow = true;
 
@@ -883,14 +929,14 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
           (i * 1.91) % (Math.PI * 2),
           ((t.tint * 2.7) % 1 - 0.5) * 0.05
         );
-        dummy.scale.set(t.scale * 0.92, t.scale * (1.05 + t.tint * 0.28), t.scale * 0.92);
+        dummy.scale.set(t.scale * 0.94, t.scale * (1.06 + t.tint * 0.3), t.scale * 0.94);
         dummy.updateMatrix();
         pTrunks.setMatrixAt(i, dummy.matrix);
         pCanopies.setMatrixAt(i, dummy.matrix);
 
-        const hue = 0.28 + (t.tint - 0.5) * 0.05;
-        const sat = 0.34 + t.tint * 0.12;
-        const light = 0.18 + t.tint * 0.08;
+        const hue = 0.25 + (t.tint - 0.5) * 0.05;
+        const sat = 0.38 + t.tint * 0.14;
+        const light = 0.44 + t.tint * 0.16;
         color.setHSL(hue, sat, light);
         pCanopies.setColorAt(i, color);
       }
@@ -905,10 +951,11 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
   }
 
   if (bushPositions.length > 0) {
-    const bushGeo = new THREE.DodecahedronGeometry(0.95, 1);
+    const bushGeo = new THREE.IcosahedronGeometry(0.95, 1);
     bushGeo.scale(1.25, 0.72, 1.2);
+    perturbOrganicFoliageGeometry(bushGeo, 0.18, 5.2);
     bushGeo.translate(0, 0.42, 0);
-    const bushInst = new THREE.InstancedMesh(bushGeo, canopyMat, bushPositions.length);
+    const bushInst = new THREE.InstancedMesh(bushGeo, broadCanopyMat, bushPositions.length);
     bushInst.castShadow = false;
     bushInst.receiveShadow = true;
 
@@ -920,7 +967,7 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
       dummy.updateMatrix();
       bushInst.setMatrixAt(i, dummy.matrix);
 
-      color.setHSL(0.25 + (b.tint - 0.5) * 0.05, 0.38, 0.2 + b.tint * 0.09);
+      color.setHSL(0.24 + (b.tint - 0.5) * 0.05, 0.42, 0.44 + b.tint * 0.16);
       bushInst.setColorAt(i, color);
     }
 
@@ -931,6 +978,90 @@ function buildInstancedTrees(city: CityWorldData): THREE.Object3D[] {
   }
 
   return objects;
+}
+
+function buildTracksideGrassTufts(
+  city: CityWorldData,
+  textures: ProceduralTextureSet
+): THREE.Object3D[] {
+  const path = city.circuitPath;
+  if (!path || path.length < 2) return [];
+
+  const tufts: Array<{ x: number; y: number; z: number; yaw: number; scale: number; tint: number }> = [];
+  for (let i = 0; i < path.length - 1 && tufts.length < 880; i++) {
+    const a = path[i];
+    const b = path[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1.5) continue;
+    const nx = -dz / len;
+    const nz = dx / len;
+    const steps = Math.max(1, Math.floor(len / 3.4));
+    for (let s = 0; s < steps && tufts.length < 880; s++) {
+      const t = (s + 0.3) / steps;
+      const bx = a.x + dx * t;
+      const bz = a.z + dz * t;
+      for (const side of [-1, 1]) {
+        const seed = Math.abs(Math.sin(bx * 0.37 + bz * 0.29 + side * 2.3));
+        const offset = CORRIDOR_HALF_WIDTH - 0.35 + seed * 3.1;
+        const gx = bx + nx * offset * side;
+        const gz = bz + nz * offset * side;
+        const gy = sampleBenchTerrainHeight(city.elevation, city.roads, gx, gz);
+        tufts.push({
+          x: gx,
+          y: gy - 0.04,
+          z: gz,
+          yaw: seed * Math.PI * 2,
+          scale: 0.72 + seed * 0.72,
+          tint: seed,
+        });
+      }
+    }
+  }
+
+  if (tufts.length === 0) return [];
+
+  const p1 = new THREE.PlaneGeometry(0.95, 0.62);
+  p1.translate(0, 0.3, 0);
+  const p2 = new THREE.PlaneGeometry(0.95, 0.62);
+  p2.rotateY(Math.PI * 0.42);
+  p2.translate(0, 0.3, 0);
+  const tuftGeo = mergeGeometries([p1, p2], false);
+  p1.dispose();
+  p2.dispose();
+  if (!tuftGeo) return [];
+
+  const tuftMat = new THREE.MeshStandardMaterial({
+    map: textures.grassTuftMap,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 0.92,
+    metalness: 0.0,
+  });
+
+  const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, tufts.length);
+  inst.castShadow = false;
+  inst.receiveShadow = true;
+
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  for (let i = 0; i < tufts.length; i++) {
+    const tf = tufts[i];
+    dummy.position.set(tf.x, tf.y, tf.z);
+    dummy.rotation.set(0, tf.yaw, 0);
+    dummy.scale.set(tf.scale, tf.scale * (0.88 + tf.tint * 0.34), tf.scale);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+
+    color.setHSL(0.2 + (tf.tint - 0.5) * 0.06, 0.35 + tf.tint * 0.14, 0.68 + tf.tint * 0.22);
+    inst.setColorAt(i, color);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  inst.computeBoundingSphere();
+
+  return [inst];
 }
 
 function buildUrbanismoLandmarks(city: CityWorldData): THREE.Object3D[] {
@@ -1294,40 +1425,83 @@ function buildGateArch(
   g.position.set(x, y, z);
   g.rotation.y = heading;
 
-  const span = 7.4;
-  const postMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.45,
-    metalness: 0.7,
+  const span = 7.6;
+  const timberPostMat = new THREE.MeshStandardMaterial({
+    color: 0x26211e,
+    roughness: 0.78,
+    metalness: 0.18,
   });
   const bannerMat = new THREE.MeshStandardMaterial({
     map: createGateBannerTexture(label, accentHex),
-    roughness: 0.5,
-    metalness: 0.1,
+    roughness: 0.48,
+    metalness: 0.08,
   });
   const lineMat = new THREE.MeshStandardMaterial({
     map: createCheckeredLineTexture(linePrimary, lineSecondary),
-    roughness: 0.78,
-    metalness: 0.04,
+    transparent: true,
+    opacity: 0.82,
+    roughness: 0.88,
+    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: -5,
     polygonOffsetUnits: -5,
   });
+  const tireStackMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.88,
+    metalness: 0.06,
+  });
+  const hayMat = new THREE.MeshStandardMaterial({
+    color: 0xc29642,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
 
-  const postGeo = new THREE.CylinderGeometry(0.18, 0.22, 4.4, 8);
-  const leftPost = new THREE.Mesh(postGeo, postMat);
-  leftPost.position.set(-span / 2, 2.2, 0);
-  const rightPost = new THREE.Mesh(postGeo, postMat);
-  rightPost.position.set(span / 2, 2.2, 0);
+  // Heavy square timber/steel gantry posts with diagonal corner braces
+  const postGeo = new THREE.BoxGeometry(0.32, 4.6, 0.32);
+  const leftPost = new THREE.Mesh(postGeo, timberPostMat);
+  leftPost.position.set(-span / 2, 2.25, 0);
+  leftPost.castShadow = true;
+  leftPost.receiveShadow = true;
 
-  const banner = new THREE.Mesh(new THREE.BoxGeometry(span + 0.5, 1.15, 0.24), bannerMat);
-  banner.position.set(0, 4.15, 0);
+  const rightPost = new THREE.Mesh(postGeo, timberPostMat);
+  rightPost.position.set(span / 2, 2.25, 0);
+  rightPost.castShadow = true;
+  rightPost.receiveShadow = true;
 
-  const groundStrip = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.6, 1.45), lineMat);
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(span + 0.7, 0.24, 0.3), timberPostMat);
+  topBeam.position.set(0, 4.55, 0);
+  topBeam.castShadow = true;
+
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(span + 0.45, 1.18, 0.18), bannerMat);
+  banner.position.set(0, 3.92, 0);
+  banner.castShadow = true;
+
+  // Stacked safety tires beside the posts & golden hay bales flanking the approach
+  const tireGeo = new THREE.TorusGeometry(0.32, 0.14, 10, 18);
+  tireGeo.rotateX(Math.PI / 2);
+  for (const side of [-1, 1]) {
+    for (let t = 0; t < 2; t++) {
+      const tire = new THREE.Mesh(tireGeo, tireStackMat);
+      tire.position.set(side * (span / 2 - 0.42), 0.14 + t * 0.26, 0.28);
+      tire.castShadow = true;
+      tire.receiveShadow = true;
+      g.add(tire);
+    }
+    const hay = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.56, 1.35), hayMat);
+    hay.position.set(side * (span / 2 + 0.65), 0.28, -2.2);
+    hay.rotation.y = side * 0.18;
+    hay.castShadow = true;
+    hay.receiveShadow = true;
+    g.add(hay);
+  }
+
+  const groundStrip = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.8, 1.25), lineMat);
   groundStrip.rotation.x = -Math.PI / 2;
   groundStrip.position.set(0, 0.035, 0);
+  groundStrip.receiveShadow = true;
 
-  g.add(leftPost, rightPost, banner, groundStrip);
+  g.add(leftPost, rightPost, topBeam, banner, groundStrip);
   return g;
 }
 
@@ -1665,8 +1839,11 @@ export function buildCityScene(
   for (const b of buildBuildingsMeshes(city, textures)) {
     group.add(b);
   }
-  for (const t of buildInstancedTrees(city)) {
+  for (const t of buildInstancedTrees(city, textures)) {
     group.add(t);
+  }
+  for (const tuft of buildTracksideGrassTufts(city, textures)) {
+    group.add(tuft);
   }
   for (const landmark of buildUrbanismoLandmarks(city)) {
     group.add(landmark);
