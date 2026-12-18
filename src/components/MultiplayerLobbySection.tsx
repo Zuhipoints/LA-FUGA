@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Coins, Copy, ExternalLink, Hash, LogOut, Users } from 'lucide-react';
+import { Check, CheckCircle2, Coins, Copy, ExternalLink, Hash, LogOut, RefreshCw, Users } from 'lucide-react';
 import {
   getPrizeForPlacement,
   MULTIPLAYER_ENTRY_COST,
@@ -31,6 +31,8 @@ interface MultiplayerLobbySectionProps {
   onSwitchLobbyTeam: (team: TeamId) => void;
   onPayAndReady: () => void;
   onLeaveRoom: () => void;
+  onRefreshRooms?: () => void;
+  refreshingRooms?: boolean;
 }
 
 function getRoomCode(roomId: string): string {
@@ -59,6 +61,8 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
   onSwitchLobbyTeam,
   onPayAndReady,
   onLeaveRoom,
+  onRefreshRooms,
+  refreshingRooms = false,
 }) => {
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
@@ -409,7 +413,21 @@ export const MultiplayerLobbySection: React.FC<MultiplayerLobbySectionProps> = (
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] text-slate-400">
           <span>Salas abiertas ({sortedRooms.length})</span>
-          <span className="text-slate-500">Todas las fases</span>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500">Todas las fases</span>
+            {onRefreshRooms && (
+              <button
+                type="button"
+                onClick={onRefreshRooms}
+                disabled={refreshingRooms || busy}
+                title="Actualizar salas abiertas"
+                className="px-2 py-0.5 bg-white/[0.04] hover:bg-white/[0.1] border border-white/12 text-slate-200 flex items-center gap-1 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 text-amber-400 ${refreshingRooms ? 'animate-spin' : ''}`} />
+                Actualizar
+              </button>
+            )}
+          </div>
         </div>
         {sortedRooms.length === 0 ? (
           <div className="text-xs text-slate-500 bg-white/[0.02] border border-white/10 px-3 py-2.5 text-center">

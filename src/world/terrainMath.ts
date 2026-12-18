@@ -34,8 +34,8 @@ export function sampleGroundHeight(grid: ElevationGrid, x: number, z: number): n
 
   const spanX = halfX * 2;
   const spanZ = halfZ * 2;
-  const clampedX = Math.max(-halfX, Math.min(halfX, x));
-  const clampedZ = Math.max(-halfZ, Math.min(halfZ, z));
+  const clampedX = x < -halfX ? -halfX : x > halfX ? halfX : x;
+  const clampedZ = z < -halfZ ? -halfZ : z > halfZ ? halfZ : z;
 
   const gx = ((clampedX + halfX) / spanX) * (cols - 1);
   const gz = ((clampedZ + halfZ) / spanZ) * (rows - 1);
@@ -45,16 +45,36 @@ export function sampleGroundHeight(grid: ElevationGrid, x: number, z: number): n
   const tx = gx - ix;
   const tz = gz - iz;
 
-  const rowValues = [0, 0, 0, 0];
-  for (let r = -1; r <= 2; r++) {
-    const p0 = getGridHeight(grid, ix - 1, iz + r, cols, rows);
-    const p1 = getGridHeight(grid, ix, iz + r, cols, rows);
-    const p2 = getGridHeight(grid, ix + 1, iz + r, cols, rows);
-    const p3 = getGridHeight(grid, ix + 2, iz + r, cols, rows);
-    rowValues[r + 1] = cubicHermite(p0, p1, p2, p3, tx);
-  }
+  const r0 = cubicHermite(
+    getGridHeight(grid, ix - 1, iz - 1, cols, rows),
+    getGridHeight(grid, ix, iz - 1, cols, rows),
+    getGridHeight(grid, ix + 1, iz - 1, cols, rows),
+    getGridHeight(grid, ix + 2, iz - 1, cols, rows),
+    tx
+  );
+  const r1 = cubicHermite(
+    getGridHeight(grid, ix - 1, iz, cols, rows),
+    getGridHeight(grid, ix, iz, cols, rows),
+    getGridHeight(grid, ix + 1, iz, cols, rows),
+    getGridHeight(grid, ix + 2, iz, cols, rows),
+    tx
+  );
+  const r2 = cubicHermite(
+    getGridHeight(grid, ix - 1, iz + 1, cols, rows),
+    getGridHeight(grid, ix, iz + 1, cols, rows),
+    getGridHeight(grid, ix + 1, iz + 1, cols, rows),
+    getGridHeight(grid, ix + 2, iz + 1, cols, rows),
+    tx
+  );
+  const r3 = cubicHermite(
+    getGridHeight(grid, ix - 1, iz + 2, cols, rows),
+    getGridHeight(grid, ix, iz + 2, cols, rows),
+    getGridHeight(grid, ix + 1, iz + 2, cols, rows),
+    getGridHeight(grid, ix + 2, iz + 2, cols, rows),
+    tx
+  );
 
-  return cubicHermite(rowValues[0], rowValues[1], rowValues[2], rowValues[3], tz);
+  return cubicHermite(r0, r1, r2, r3, tz);
 }
 
 /**
@@ -512,6 +532,42 @@ export function evalDirtProfileOffset(
   };
 }
 
+interface RoadSegmentChunk {
+  start: number;
+  end: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const roadChunksCache = new WeakMap<CityRoad, RoadSegmentChunk[]>();
+
+function getRoadSegmentChunks(road: CityRoad): RoadSegmentChunk[] {
+  const cached = roadChunksCache.get(road);
+  if (cached) return cached;
+  const pts = road.points;
+  const chunks: RoadSegmentChunk[] = [];
+  const chunkSize = 12;
+  for (let start = 0; start < pts.length - 1; start += chunkSize) {
+    const end = Math.min(pts.length - 1, start + chunkSize);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = start; i <= end; i++) {
+      const p = pts[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    chunks.push({ start, end, minX, maxX, minZ, maxZ });
+  }
+  roadChunksCache.set(road, chunks);
+  return chunks;
+}
+
 export function findNearestRoad(x: number, z: number, roads: CityRoad[]): NearestRoadResult {
   let bestDistSq = Infinity;
   let bestX = x;
@@ -526,39 +582,47 @@ export function findNearestRoad(x: number, z: number, roads: CityRoad[]): Neares
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r];
     const pts = road.points;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const ax = pts[i].x;
-      const az = pts[i].z;
-      const bx = pts[i + 1].x;
-      const bz = pts[i + 1].z;
+    const chunks = getRoadSegmentChunks(road);
 
-      const abx = bx - ax;
-      const abz = bz - az;
-      const abLenSq = abx * abx + abz * abz;
-      if (abLenSq < 1e-4) continue;
+    for (let c = 0; c < chunks.length; c++) {
+      const ch = chunks[c];
+      const dxBox = x < ch.minX ? ch.minX - x : x > ch.maxX ? x - ch.maxX : 0;
+      const dzBox = z < ch.minZ ? ch.minZ - z : z > ch.maxZ ? z - ch.maxZ : 0;
+      if (dxBox * dxBox + dzBox * dzBox >= bestDistSq) continue;
 
-      let t = ((x - ax) * abx + (z - az) * abz) / abLenSq;
-      if (t < 0) t = 0;
-      else if (t > 1) t = 1;
+      for (let i = ch.start; i < ch.end; i++) {
+        const ax = pts[i].x;
+        const az = pts[i].z;
+        const bx = pts[i + 1].x;
+        const bz = pts[i + 1].z;
 
-      const px = ax + abx * t;
-      const pz = az + abz * t;
-      const dx = x - px;
-      const dz = z - pz;
-      const distSq = dx * dx + dz * dz;
+        const abx = bx - ax;
+        const abz = bz - az;
+        const abLenSq = abx * abx + abz * abz;
+        if (abLenSq < 1e-4) continue;
 
-      if (distSq < bestDistSq) {
-        const len = Math.sqrt(abLenSq) || 1;
-        bestDistSq = distSq;
-        bestX = px;
-        bestZ = pz;
-        bestHeading = Math.atan2(-abx, -abz);
-        bestRoad = road;
-        bestSegIdx = i;
-        bestSegT = t;
-        // Right normal of travel direction (abx, abz) in Three.js XZ plane
-        bestNx = -abz / len;
-        bestNz = abx / len;
+        let t = ((x - ax) * abx + (z - az) * abz) / abLenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+
+        const px = ax + abx * t;
+        const pz = az + abz * t;
+        const dx = x - px;
+        const dz = z - pz;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < bestDistSq) {
+          const len = Math.sqrt(abLenSq) || 1;
+          bestDistSq = distSq;
+          bestX = px;
+          bestZ = pz;
+          bestHeading = Math.atan2(-abx, -abz);
+          bestRoad = road;
+          bestSegIdx = i;
+          bestSegT = t;
+          bestNx = -abz / len;
+          bestNz = abx / len;
+        }
       }
     }
   }
@@ -739,7 +803,33 @@ export function sampleRideSurfaceHeight(
     return surfaceH;
   }
 
-  const benchH = sampleBenchTerrainHeight(grid, roads, x, z);
+  // Inline bench computation reuses already-resolved nearest road & profile (saves a 2nd findNearestRoad pass)
+  const shoulderBenchHalf = nearest.road.kind === 'dirt' ? 6.2 : halfW + 3.8;
+  const outerBlendEnd = shoulderBenchHalf + 6.5;
+  if (nearest.distance >= outerBlendEnd) {
+    return sampleGroundHeight(grid, x, z);
+  }
+  const roadClearHalf = nearest.road.kind === 'dirt' ? 4.35 : halfW + 0.35;
+  const shoulderEdge = nearest.road.kind === 'dirt' ? 6.0 : halfW + 3.2;
+  const sculptedY = centerH + dirtProf.verticalDelta + jumpEval.deltaY;
+  let benchTargetY = sculptedY - 0.14;
+  if (nearest.distance <= roadClearHalf) {
+    benchTargetY = sculptedY + 0.04;
+  } else if (nearest.distance < shoulderEdge) {
+    const tEdge = (nearest.distance - roadClearHalf) / (shoulderEdge - roadClearHalf);
+    const sEdge = tEdge * tEdge * (3 - 2 * tEdge);
+    benchTargetY = (sculptedY + 0.04) * (1 - sEdge) + (sculptedY - 0.14) * sEdge;
+  }
+  const benchH =
+    nearest.distance <= shoulderBenchHalf
+      ? benchTargetY
+      : (() => {
+          const rawH = sampleGroundHeight(grid, x, z);
+          const tOut = (nearest.distance - shoulderBenchHalf) / (outerBlendEnd - shoulderBenchHalf);
+          const sOut = tOut * tOut * (3 - 2 * tOut);
+          return benchTargetY * (1 - sOut) + rawH * sOut;
+        })();
+
   if (nearest.distance < skirtBlendEnd) {
     const t = (nearest.distance - flatHalf) / (skirtBlendEnd - flatHalf);
     const s = t * t * (3 - 2 * t);

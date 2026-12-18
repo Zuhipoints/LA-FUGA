@@ -51,6 +51,11 @@ interface CoinShopModalProps {
   }) => Promise<PagoMovilRequestDoc | null>;
   onApprovePagoMovil: (requestId: string) => Promise<number | null>;
   onRejectPagoMovil: (requestId: string, reason: string) => Promise<boolean>;
+  onOpenAdminTab?: () => void;
+  onRefreshShopData?: () => void;
+  refreshingShop?: boolean;
+  onRefreshAdminData?: () => void;
+  refreshingAdmin?: boolean;
 }
 
 type ShopTab = 'buy' | 'admin';
@@ -70,6 +75,11 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
   onSubmitPagoMovil,
   onApprovePagoMovil,
   onRejectPagoMovil,
+  onOpenAdminTab,
+  onRefreshShopData,
+  refreshingShop = false,
+  onRefreshAdminData,
+  refreshingAdmin = false,
 }) => {
   const [activeTab, setActiveTab] = useState<ShopTab>('buy');
   const [bcvInfo, setBcvInfo] = useState<BcvRateInfo | null>(null);
@@ -291,6 +301,20 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
               <Coins className="w-3.5 h-3.5 text-amber-400" />
               <span>{isAuthenticated ? coins.toLocaleString() : '—'}</span>
             </div>
+            {isAuthenticated && onRefreshShopData && (
+              <button
+                type="button"
+                onClick={onRefreshShopData}
+                disabled={refreshingShop || busy}
+                title="Actualizar saldo y estado de recargas"
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-slate-200 flex items-center gap-1 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 text-amber-400 ${refreshingShop ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden sm:inline">Actualizar</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -334,7 +358,10 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('admin')}
+              onClick={() => {
+                setActiveTab('admin');
+                onOpenAdminTab?.();
+              }}
               className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
                 effectiveTab === 'admin'
                   ? 'bg-emerald-500 text-slate-950'
@@ -342,7 +369,8 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              Validador Admin ({adminPendingRequests.length})
+              Validador Admin
+              {adminPendingRequests.length > 0 ? ` (${adminPendingRequests.length})` : ''}
             </button>
           </div>
         )}
@@ -439,11 +467,28 @@ export const CoinShopModal: React.FC<CoinShopModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs text-slate-300">
+              <div className="flex items-center justify-between text-xs text-slate-300 gap-2">
                 <span className="font-semibold">Solicitudes PagoMóvil pendientes de validar</span>
-                <span className="text-slate-400 tabular-nums">
-                  {adminPendingRequests.length} pendientes
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-slate-400 tabular-nums">
+                    {adminPendingRequests.length} pendientes
+                  </span>
+                  {onRefreshAdminData && (
+                    <button
+                      type="button"
+                      onClick={onRefreshAdminData}
+                      disabled={refreshingAdmin || busy}
+                      className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-slate-200 flex items-center gap-1 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 text-emerald-400 ${
+                          refreshingAdmin ? 'animate-spin' : ''
+                        }`}
+                      />
+                      Actualizar
+                    </button>
+                  )}
+                </div>
               </div>
 
               {adminMessage && (

@@ -56,6 +56,70 @@ function sanitizeDisplayName(name: string | null | undefined): string {
   return cleaned.length > 0 ? cleaned : 'Ciclista';
 }
 
+const LEADERBOARD_CACHE_KEY = 'lafuga-leaderboard-cache-v1';
+const PROFILE_CACHE_PREFIX = 'lafuga-profile-cache-v1:';
+const LEADERBOARD_CACHE_TTL_MS = 120_000;
+const WAITING_MATCHES_CACHE_TTL_MS = 15_000;
+const USER_PAGOMOVIL_CACHE_TTL_MS = 60_000;
+const ADMIN_PENDING_CACHE_TTL_MS = 30_000;
+const ADMIN_APPROVED_CACHE_TTL_MS = 180_000;
+
+interface TimedCache<T> {
+  data: T;
+  fetchedAt: number;
+}
+
+let leaderboardCache: TimedCache<LeaderboardEntryDoc[]> | null = null;
+let waitingMatchesCache: TimedCache<MatchRoomDoc[]> | null = null;
+const userPagoMovilCache = new Map<string, TimedCache<PagoMovilRequestDoc[]>>();
+let adminPendingCache: TimedCache<PagoMovilRequestDoc[]> | null = null;
+let adminApprovedCache: TimedCache<PagoMovilRequestDoc[]> | null = null;
+
+function isFreshCache<T>(entry: TimedCache<T> | null | undefined, ttlMs: number): entry is TimedCache<T> {
+  return Boolean(entry && Date.now() - entry.fetchedAt < ttlMs);
+}
+
+function saveCachedProfileLocally(uid: string, profile: UserProfileDoc): void {
+  try {
+    localStorage.setItem(`${PROFILE_CACHE_PREFIX}${uid}`, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCachedUserProfile(uid: string): UserProfileDoc | null {
+  try {
+    const raw = localStorage.getItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as UserProfileDoc;
+  } catch {
+    return null;
+  }
+}
+
+export function invalidateWaitingMatchesCache(): void {
+  waitingMatchesCache = null;
+}
+
+export function invalidateLeaderboardCache(): void {
+  leaderboardCache = null;
+  try {
+    localStorage.removeItem(LEADERBOARD_CACHE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function invalidatePagoMovilCaches(uid?: string): void {
+  if (uid) {
+    userPagoMovilCache.delete(uid);
+  } else {
+    userPagoMovilCache.clear();
+  }
+  adminPendingCache = null;
+  adminApprovedCache = null;
+}
+
 function makeMatchId(): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `sala_${Date.now()}_${rand}`;
@@ -170,7 +234,9 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as UserProfileDoc;
+      const profile = snap.data() as UserProfileDoc;
+      saveCachedProfileLocally(user.uid, profile);
+      return profile;
     }
 
     const now = serverTimestamp();
@@ -198,7 +264,9 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
 
     await setDoc(ref, initialDoc);
     const createdSnap = await getDoc(ref);
-    return (createdSnap.data() ?? initialDoc) as UserProfileDoc;
+    const profile = (createdSnap.data() ?? initialDoc) as UserProfileDoc;
+    saveCachedProfileLocally(user.uid, profile);
+    return profile;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -402,25 +470,17 @@ export async function claimDailyStreakReward(uid: string): Promise<DailyStreakCl
   }
 }
 
-export function subscribeToUserProfile(
-  uid: string,
-  onData: (profile: UserProfileDoc | null) => void,
-  onError?: (message: string) => void
-): Unsubscribe {
+export async function fetchUserProfile(uid: string): Promise<UserProfileDoc | null> {
   const path = `users/${uid}`;
-  return onSnapshot(
-    doc(db, 'users', uid),
-    (snap) => {
-      onData(snap.exists() ? (snap.data() as UserProfileDoc) : null);
-    },
-    (error) => {
-      if (onError) {
-        onError(error instanceof Error ? error.message : 'Error sincronizando tu perfil.');
-        return;
-      }
-      handleFirestoreError(error, OperationType.GET, path);
-    }
-  );
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) return null;
+    const profile = snap.data() as UserProfileDoc;
+    saveCachedProfileLocally(uid, profile);
+    return profile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }
 
 export type ShopCategory = 'rider' | 'bike' | 'wheel' | 'handlebar' | 'fork' | 'paint';
@@ -616,6 +676,7 @@ export async function submitPagoMovilRequest(params: {
       });
     });
 
+    invalidatePagoMovilCaches(params.uid);
     return docPayload;
   } catch (error) {
     if (error instanceof Error && error.message.includes('referencia')) {
@@ -625,77 +686,66 @@ export async function submitPagoMovilRequest(params: {
   }
 }
 
-export function subscribeUserPagoMovilRequests(
+export async function fetchUserPagoMovilRequests(
   uid: string,
-  onData: (requests: PagoMovilRequestDoc[]) => void,
-  onError?: (message: string) => void
-): Unsubscribe {
+  forceRefresh = false
+): Promise<PagoMovilRequestDoc[]> {
+  const cached = userPagoMovilCache.get(uid);
+  if (!forceRefresh && isFreshCache(cached, USER_PAGOMOVIL_CACHE_TTL_MS)) {
+    return cached.data;
+  }
   const path = 'pagomovil_requests';
-  const q = query(collection(db, path), where('uid', '==', uid), limit(20));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => d.data() as PagoMovilRequestDoc)
-        .sort((a, b) => b.id.localeCompare(a.id));
-      onData(list);
-    },
-    (error) => {
-      if (onError) {
-        onError(error instanceof Error ? error.message : 'Error cargando tus recargas PagoMóvil.');
-        return;
-      }
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
-  );
+  try {
+    const q = query(collection(db, path), where('uid', '==', uid), limit(15));
+    const snap = await getDocs(q);
+    const list = snap.docs
+      .map((d) => d.data() as PagoMovilRequestDoc)
+      .sort((a, b) => b.id.localeCompare(a.id));
+    userPagoMovilCache.set(uid, { data: list, fetchedAt: Date.now() });
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
-export function subscribePendingPagoMovilRequestsForAdmin(
-  onData: (requests: PagoMovilRequestDoc[]) => void,
-  onError?: (message: string) => void
-): Unsubscribe {
+export async function fetchPendingPagoMovilRequestsForAdmin(
+  forceRefresh = false
+): Promise<PagoMovilRequestDoc[]> {
+  if (!forceRefresh && isFreshCache(adminPendingCache, ADMIN_PENDING_CACHE_TTL_MS)) {
+    return adminPendingCache.data;
+  }
   const path = 'pagomovil_requests';
-  const q = query(collection(db, path), where('status', '==', 'pending'), limit(40));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => d.data() as PagoMovilRequestDoc)
-        .sort((a, b) => b.id.localeCompare(a.id));
-      onData(list);
-    },
-    (error) => {
-      if (onError) {
-        onError(error instanceof Error ? error.message : 'Error cargando pagos pendientes.');
-        return;
-      }
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
-  );
+  try {
+    const q = query(collection(db, path), where('status', '==', 'pending'), limit(30));
+    const snap = await getDocs(q);
+    const list = snap.docs
+      .map((d) => d.data() as PagoMovilRequestDoc)
+      .sort((a, b) => b.id.localeCompare(a.id));
+    adminPendingCache = { data: list, fetchedAt: Date.now() };
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
-export function subscribeApprovedPagoMovilRequestsForAdmin(
-  onData: (requests: PagoMovilRequestDoc[]) => void,
-  onError?: (message: string) => void
-): Unsubscribe {
+export async function fetchApprovedPagoMovilRequestsForAdmin(
+  forceRefresh = false
+): Promise<PagoMovilRequestDoc[]> {
+  if (!forceRefresh && isFreshCache(adminApprovedCache, ADMIN_APPROVED_CACHE_TTL_MS)) {
+    return adminApprovedCache.data;
+  }
   const path = 'pagomovil_requests';
-  const q = query(collection(db, path), where('status', '==', 'approved'), limit(500));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => d.data() as PagoMovilRequestDoc)
-        .sort((a, b) => b.id.localeCompare(a.id));
-      onData(list);
-    },
-    (error) => {
-      if (onError) {
-        onError(error instanceof Error ? error.message : 'Error cargando ingresos aprobados.');
-        return;
-      }
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
-  );
+  try {
+    const q = query(collection(db, path), where('status', '==', 'approved'), limit(100));
+    const snap = await getDocs(q);
+    const list = snap.docs
+      .map((d) => d.data() as PagoMovilRequestDoc)
+      .sort((a, b) => b.id.localeCompare(a.id));
+    adminApprovedCache = { data: list, fetchedAt: Date.now() };
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
 export async function approvePagoMovilRequest(
@@ -739,6 +789,7 @@ export async function approvePagoMovilRequest(
 
       credited = req.coins;
     });
+    invalidatePagoMovilCaches();
     return credited;
   } catch (error) {
     if (
@@ -787,6 +838,7 @@ export async function rejectPagoMovilRequest(
         tx.delete(lockRef);
       }
     });
+    invalidatePagoMovilCaches();
   } catch (error) {
     if (error instanceof Error && error.message.includes('solicitud')) {
       throw error;
@@ -945,6 +997,9 @@ export async function submitLeaderboardRecord(
         }
       }
     });
+    if (improved) {
+      invalidateLeaderboardCache();
+    }
     return improved;
   } catch (error) {
     console.debug('Error saving leaderboard record:', path, error);
@@ -952,25 +1007,51 @@ export async function submitLeaderboardRecord(
   }
 }
 
-export function subscribeTopLeaderboard(
-  onData: (entries: LeaderboardEntryDoc[]) => void
-): Unsubscribe {
-  const path = 'leaderboard';
-  const q = query(
-    collection(db, path),
-    where('bestTimeSeconds', '>', 5),
-    orderBy('bestTimeSeconds', 'asc'),
-    limit(10)
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      onData(snap.docs.map((d) => d.data() as LeaderboardEntryDoc));
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+export async function fetchTopLeaderboard(
+  forceRefresh = false
+): Promise<LeaderboardEntryDoc[]> {
+  if (!forceRefresh && isFreshCache(leaderboardCache, LEADERBOARD_CACHE_TTL_MS)) {
+    return leaderboardCache.data;
+  }
+  if (!forceRefresh) {
+    try {
+      const raw = localStorage.getItem(LEADERBOARD_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as TimedCache<LeaderboardEntryDoc[]>;
+        if (isFreshCache(parsed, LEADERBOARD_CACHE_TTL_MS)) {
+          leaderboardCache = parsed;
+          return parsed.data;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
     }
-  );
+  }
+
+  const path = 'leaderboard';
+  try {
+    const q = query(
+      collection(db, path),
+      where('bestTimeSeconds', '>', 5),
+      orderBy('bestTimeSeconds', 'asc'),
+      limit(10)
+    );
+    const snap = await getDocs(q);
+    const entries = snap.docs.map((d) => d.data() as LeaderboardEntryDoc);
+    const cacheEntry: TimedCache<LeaderboardEntryDoc[]> = {
+      data: entries,
+      fetchedAt: Date.now(),
+    };
+    leaderboardCache = cacheEntry;
+    try {
+      localStorage.setItem(LEADERBOARD_CACHE_KEY, JSON.stringify(cacheEntry));
+    } catch {
+      // Ignore storage quota errors
+    }
+    return entries;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
 // Keep reference used for cleanup if needed
@@ -988,51 +1069,29 @@ export async function clearUserActiveMatch(uid: string): Promise<void> {
   }
 }
 
-export async function listWaitingMatches(): Promise<MatchRoomDoc[]> {
+export async function listWaitingMatches(
+  forceRefresh = false
+): Promise<MatchRoomDoc[]> {
+  if (!forceRefresh && isFreshCache(waitingMatchesCache, WAITING_MATCHES_CACHE_TTL_MS)) {
+    return waitingMatchesCache.data;
+  }
   const path = 'matches';
   try {
     const q = query(
       collection(db, path),
       where('status', '==', 'waiting'),
-      limit(40)
+      limit(20)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const rooms = snap.docs
       .map((d) => d.data() as MatchRoomDoc)
       .filter((r) => r.playerCount > 0)
       .sort((a, b) => b.id.localeCompare(a.id));
+    waitingMatchesCache = { data: rooms, fetchedAt: Date.now() };
+    return rooms;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
-}
-
-export function subscribeWaitingMatches(
-  onData: (rooms: MatchRoomDoc[]) => void,
-  onError?: (message: string) => void
-): Unsubscribe {
-  const path = 'matches';
-  const q = query(collection(db, path), where('status', '==', 'waiting'), limit(40));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => d.data() as MatchRoomDoc)
-        .filter((r) => r.playerCount > 0)
-        .sort((a, b) => b.id.localeCompare(a.id));
-      onData(list);
-    },
-    (error) => {
-      if (onError) {
-        onError(
-          error instanceof Error
-            ? `No se pudieron cargar las salas abiertas: ${error.message}`
-            : 'No se pudieron cargar las salas abiertas.'
-        );
-        return;
-      }
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
-  );
 }
 
 export async function createAndJoinMatchRoom(
@@ -1162,6 +1221,7 @@ export async function joinMatchRoom(
         updatedAt: now,
       });
     });
+    invalidateWaitingMatchesCache();
     return { alreadyMember };
   } catch (error) {
     if (
@@ -1192,7 +1252,7 @@ export async function joinMatchByCodeOrId(
   if (needle.startsWith('sala_') && needle.length > 10) {
     targetMatchId = cleaned;
   } else {
-    const rooms = await listWaitingMatches();
+    const rooms = await listWaitingMatches(true);
     const matched = rooms.find(
       (r) =>
         r.id.toLowerCase() === needle ||
@@ -1293,6 +1353,7 @@ export async function payEntryAndMarkReady(
         });
       }
     });
+    invalidateWaitingMatchesCache();
     return { started };
   } catch (error) {
     if (error instanceof Error && error.message.includes('monedas')) {
@@ -1377,6 +1438,7 @@ export async function leaveWaitingRoom(matchId: string, uid: string): Promise<vo
         }
       }
     });
+    invalidateWaitingMatchesCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

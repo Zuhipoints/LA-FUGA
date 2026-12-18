@@ -42,10 +42,17 @@ import {
   computeRandomizedSlotMap,
   createAndJoinMatchRoom,
   ensureUserProfile,
+  fetchApprovedPagoMovilRequestsForAdmin,
+  fetchPendingPagoMovilRequestsForAdmin,
+  fetchTopLeaderboard,
+  fetchUserPagoMovilRequests,
+  fetchUserProfile,
   finishMultiplayerRace,
   joinMatchByCodeOrId,
   joinMatchRoom,
   leaveWaitingRoom,
+  listWaitingMatches,
+  loadCachedUserProfile,
   payEntryAndMarkReady,
   purchaseShopItem,
   rejectPagoMovilRequest,
@@ -55,13 +62,7 @@ import {
   signOutUser,
   submitLeaderboardRecord,
   submitPagoMovilRequest,
-  subscribeApprovedPagoMovilRequestsForAdmin,
   subscribeMatchRoom,
-  subscribePendingPagoMovilRequestsForAdmin,
-  subscribeTopLeaderboard,
-  subscribeToUserProfile,
-  subscribeUserPagoMovilRequests,
-  subscribeWaitingMatches,
   syncPlayerTelemetry,
   type DailyStreakClaimResult,
   type ShopCategory,
@@ -147,15 +148,19 @@ export default function App() {
 
   // Modes, Coin Shop, Daily Streak, Modifications, Leaderboard & Countdown State
   const [coinShopOpen, setCoinShopOpen] = useState(false);
+  const [coinShopAdminOpened, setCoinShopAdminOpened] = useState(false);
   const [modsModalOpen, setModsModalOpen] = useState(false);
   const [streakModalOpen, setStreakModalOpen] = useState(false);
   const [streakNowMs, setStreakNowMs] = useState(() => Date.now());
   const [lastStreakClaimResult, setLastStreakClaimResult] =
     useState<DailyStreakClaimResult | null>(null);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntryDoc[]>([]);
+  const [refreshingLeaderboard, setRefreshingLeaderboard] = useState(false);
   const [userPagoMovilRequests, setUserPagoMovilRequests] = useState<PagoMovilRequestDoc[]>([]);
   const [adminPendingPagoMovil, setAdminPendingPagoMovil] = useState<PagoMovilRequestDoc[]>([]);
   const [adminApprovedPagoMovil, setAdminApprovedPagoMovil] = useState<PagoMovilRequestDoc[]>([]);
+  const [refreshingShop, setRefreshingShop] = useState(false);
+  const [refreshingAdmin, setRefreshingAdmin] = useState(false);
   const [countdownSeconds, setCountdownSeconds] = useState(0);
   const [goFlash, setGoFlash] = useState(false);
   const [soloGridSlot, setSoloGridSlot] = useState(0);
@@ -164,6 +169,7 @@ export default function App() {
   const [selectedPhase, setSelectedPhase] = useState<PhaseSize>(3);
   const [selectedTeam, setSelectedTeam] = useState<TeamId>('ambar');
   const [waitingRooms, setWaitingRooms] = useState<MatchRoomDoc[]>([]);
+  const [refreshingRooms, setRefreshingRooms] = useState(false);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
   const [activeMatch, setActiveMatch] = useState<MatchRoomDoc | null>(null);
   const [matchPlayers, setMatchPlayers] = useState<MatchPlayerDoc[]>([]);
@@ -192,6 +198,8 @@ export default function App() {
   const finishHandledRef = useRef(false);
   const startedRaceMatchIdRef = useRef<string | null>(null);
   const raceStartTimestampRef = useRef<number>(Date.now());
+  const inMenuRef = useRef(inMenu);
+  inMenuRef.current = inMenu;
 
   // Auth listener
   useEffect(() => {
@@ -211,42 +219,51 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Load & subscribe to user profile once authenticated
+  const applyUserProfileState = useCallback((next: UserProfileDoc, syncPreview = false) => {
+    const cleanNext = sanitizePersistedLoadout(
+      next.loadout,
+      next.unlockedSkinParts ?? [],
+      next.unlockedPaints ?? []
+    );
+    setProfile(next);
+    setEquippedLoadout(cleanNext);
+    if (syncPreview) {
+      setPreviewLoadout(cleanNext);
+    }
+  }, []);
+
+  const refreshUserProfile = useCallback(
+    async (uid: string) => {
+      try {
+        const next = await fetchUserProfile(uid);
+        if (next) {
+          applyUserProfileState(next);
+        }
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'Error sincronizando tu perfil.');
+      }
+    },
+    [applyUserProfileState]
+  );
+
+  // Load user profile once on authentication (no permanent onSnapshot listener)
   useEffect(() => {
     if (!authReady || !authUser) return;
-    let unsubProfile: (() => void) | undefined;
     let cancelled = false;
+
+    const cached = loadCachedUserProfile(authUser.uid);
+    if (cached) {
+      applyUserProfileState(cached, true);
+    }
 
     ensureUserProfile(authUser)
       .then((initial) => {
         if (cancelled) return;
-        const cleanInitial = sanitizePersistedLoadout(
-          initial.loadout,
-          initial.unlockedSkinParts ?? [],
-          initial.unlockedPaints ?? []
-        );
-        setProfile(initial);
-        setEquippedLoadout(cleanInitial);
-        setPreviewLoadout(cleanInitial);
+        applyUserProfileState(initial, true);
         if (initial.activeMatchId) {
           setActiveMatchId(initial.activeMatchId);
           setPlayMode('multiplayer');
         }
-        unsubProfile = subscribeToUserProfile(
-          authUser.uid,
-          (next) => {
-            if (next) {
-              const cleanNext = sanitizePersistedLoadout(
-                next.loadout,
-                next.unlockedSkinParts ?? [],
-                next.unlockedPaints ?? []
-              );
-              setProfile(next);
-              setEquippedLoadout(cleanNext);
-            }
-          },
-          (errMsg) => setUiError(errMsg)
-        );
       })
       .catch((err) => {
         if (!cancelled) {
@@ -256,18 +273,31 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      unsubProfile?.();
     };
-  }, [authReady, authUser]);
+  }, [authReady, authUser, applyUserProfileState]);
 
-  // Subscribe to Top 10 Leaderboard while signed in
+  // Clear cached UI leaderboard entries on sign out; load lazily only when Ranking tab opens
   useEffect(() => {
     if (!authReady || !authUser) {
       setLeaderboardEntries([]);
-      return;
     }
-    return subscribeTopLeaderboard(setLeaderboardEntries);
   }, [authReady, authUser]);
+
+  const loadLeaderboard = useCallback(
+    async (forceRefresh = false) => {
+      if (!authReady || !authUser) return;
+      setRefreshingLeaderboard(true);
+      try {
+        const entries = await fetchTopLeaderboard(forceRefresh);
+        setLeaderboardEntries(entries);
+      } catch (err) {
+        setUiError(err instanceof Error ? err.message : 'No se pudo cargar el ranking.');
+      } finally {
+        setRefreshingLeaderboard(false);
+      }
+    },
+    [authReady, authUser]
+  );
 
   const streakStatus = useMemo(
     () => computeDailyStreakStatus(profile, streakNowMs),
@@ -289,37 +319,71 @@ export default function App() {
     authUser?.emailVerified && authUser.email?.toLowerCase() === ADMIN_VALIDATOR_EMAIL
   );
 
-  // Subscribe to user's PagoMóvil requests (and admin pending/approved totals if verified admin) while Coin Shop is open
+  const loadUserPagoMovilData = useCallback(
+    async (forceRefresh = false) => {
+      if (!authReady || !authUser) return;
+      setRefreshingShop(true);
+      try {
+        const [reqs, freshProfile] = await Promise.all([
+          fetchUserPagoMovilRequests(authUser.uid, forceRefresh),
+          forceRefresh ? fetchUserProfile(authUser.uid) : Promise.resolve(null),
+        ]);
+        setUserPagoMovilRequests(reqs);
+        if (freshProfile) {
+          applyUserProfileState(freshProfile);
+        }
+      } catch (err) {
+        setUiError(
+          err instanceof Error ? err.message : 'Error cargando tus recargas PagoMóvil.'
+        );
+      } finally {
+        setRefreshingShop(false);
+      }
+    },
+    [authReady, authUser, applyUserProfileState]
+  );
+
+  const loadAdminPagoMovilData = useCallback(
+    async (forceRefresh = false) => {
+      if (!authReady || !authUser || !isAdminValidator) return;
+      setRefreshingAdmin(true);
+      try {
+        const [pending, approved] = await Promise.all([
+          fetchPendingPagoMovilRequestsForAdmin(forceRefresh),
+          fetchApprovedPagoMovilRequestsForAdmin(forceRefresh),
+        ]);
+        setAdminPendingPagoMovil(pending);
+        setAdminApprovedPagoMovil(approved);
+      } catch (err) {
+        setUiError(
+          err instanceof Error ? err.message : 'Error cargando solicitudes PagoMóvil.'
+        );
+      } finally {
+        setRefreshingAdmin(false);
+      }
+    },
+    [authReady, authUser, isAdminValidator]
+  );
+
+  // Fetch user PagoMóvil requests only once when Coin Shop opens (cached 60s, no background listener)
   useEffect(() => {
     if (!authReady || !authUser || !coinShopOpen) {
       setUserPagoMovilRequests([]);
       setAdminPendingPagoMovil([]);
       setAdminApprovedPagoMovil([]);
+      setCoinShopAdminOpened(false);
       return;
     }
-    const unsubUser = subscribeUserPagoMovilRequests(
-      authUser.uid,
-      setUserPagoMovilRequests,
-      (errMsg) => setUiError(errMsg)
-    );
-    const unsubAdminPending = isAdminValidator
-      ? subscribePendingPagoMovilRequestsForAdmin(
-          setAdminPendingPagoMovil,
-          (errMsg) => setUiError(errMsg)
-        )
-      : undefined;
-    const unsubAdminApproved = isAdminValidator
-      ? subscribeApprovedPagoMovilRequestsForAdmin(
-          setAdminApprovedPagoMovil,
-          (errMsg) => setUiError(errMsg)
-        )
-      : undefined;
-    return () => {
-      unsubUser();
-      unsubAdminPending?.();
-      unsubAdminApproved?.();
-    };
-  }, [authReady, authUser, coinShopOpen, isAdminValidator]);
+    void loadUserPagoMovilData(false);
+  }, [authReady, authUser, coinShopOpen, loadUserPagoMovilData]);
+
+  // Fetch Admin pending/approved queries ONLY when the admin opens the Admin validator tab
+  useEffect(() => {
+    if (!authReady || !authUser || !coinShopOpen || !coinShopAdminOpened || !isAdminValidator) {
+      return;
+    }
+    void loadAdminPagoMovilData(false);
+  }, [authReady, authUser, coinShopOpen, coinShopAdminOpened, isAdminValidator, loadAdminPagoMovilData]);
 
   // 10-second Pre-Race Countdown timer
   useEffect(() => {
@@ -345,16 +409,36 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [goFlash]);
 
-  // Subscribe to open waiting rooms only while browsing multiplayer lobby
+  const loadWaitingRooms = useCallback(
+    async (forceRefresh = false) => {
+      if (!authReady || !authUser) return;
+      setRefreshingRooms(true);
+      try {
+        const rooms = await listWaitingMatches(forceRefresh);
+        setWaitingRooms(rooms);
+      } catch (err) {
+        setUiError(
+          err instanceof Error
+            ? `No se pudieron cargar las salas abiertas: ${err.message}`
+            : 'No se pudieron cargar las salas abiertas.'
+        );
+      } finally {
+        setRefreshingRooms(false);
+      }
+    },
+    [authReady, authUser]
+  );
+
+  // Fetch open waiting rooms on-demand when browsing multiplayer lobby (no continuous listener)
   useEffect(() => {
     if (!authReady || !authUser || !inMenu || playMode !== 'multiplayer' || activeMatchId) {
       setWaitingRooms([]);
       return;
     }
-    return subscribeWaitingMatches(setWaitingRooms, (errMsg) => setUiError(errMsg));
-  }, [authReady, authUser, inMenu, playMode, activeMatchId]);
+    void loadWaitingRooms(false);
+  }, [authReady, authUser, inMenu, playMode, activeMatchId, loadWaitingRooms]);
 
-  // Subscribe to current match room & players (with stale-room auto-recovery)
+  // Subscribe to current active match room & players (stays attached across lobby->race transition)
   useEffect(() => {
     if (!authReady || !authUser || !activeMatchId) {
       setActiveMatch(null);
@@ -365,11 +449,12 @@ export default function App() {
     return subscribeMatchRoom(
       activeMatchId,
       (room) => {
-        if (!room || (inMenu && room.status === 'finished')) {
+        if (!room || (inMenuRef.current && room.status === 'finished')) {
           setActiveMatch(null);
           setActiveMatchId(null);
           setMatchPlayers([]);
           startedRaceMatchIdRef.current = null;
+          setProfile((prev) => (prev ? { ...prev, activeMatchId: '' } : prev));
           void clearUserActiveMatch(authUser.uid);
           return;
         }
@@ -384,10 +469,11 @@ export default function App() {
         setActiveMatchId(null);
         setMatchPlayers([]);
         startedRaceMatchIdRef.current = null;
+        setProfile((prev) => (prev ? { ...prev, activeMatchId: '' } : prev));
         void clearUserActiveMatch(authUser.uid);
       }
     );
-  }, [authReady, authUser, activeMatchId, inMenu]);
+  }, [authReady, authUser, activeMatchId]);
 
   // Transition into active multiplayer race ONLY once local player membership is verified
   useEffect(() => {
@@ -441,6 +527,7 @@ export default function App() {
         // Ignore storage quota errors
       }
       if (authUser) {
+        setProfile((prev) => (prev ? { ...prev, loadout: sanitized } : prev));
         void saveUserLoadout(authUser.uid, sanitized);
       }
     },
@@ -469,13 +556,14 @@ export default function App() {
         await purchaseShopItem(authUser.uid, category, itemId, priceCoins, sanitized);
         setEquippedLoadout(sanitized);
         setPreviewLoadout(sanitized);
+        await refreshUserProfile(authUser.uid);
       } catch (err) {
         setUiError(err instanceof Error ? err.message : 'No se pudo completar la compra.');
       } finally {
         setBusy(false);
       }
     },
-    [authUser, activeMatchId, inMenu, profile?.unlockedSkinParts, profile?.unlockedPaints]
+    [authUser, activeMatchId, inMenu, profile?.unlockedSkinParts, profile?.unlockedPaints, refreshUserProfile]
   );
 
   const handleClaimDailyStreak = useCallback(async () => {
@@ -486,6 +574,7 @@ export default function App() {
       const result = await claimDailyStreakReward(authUser.uid);
       setLastStreakClaimResult(result);
       setStreakNowMs(Date.now());
+      await refreshUserProfile(authUser.uid);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo reclamar el premio diario.';
       if (msg.includes('Missing or insufficient permissions')) {
@@ -498,7 +587,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, [authUser]);
+  }, [authUser, refreshUserProfile]);
 
   const handleSubmitPagoMovil = useCallback(
     async (payload: {
@@ -512,11 +601,13 @@ export default function App() {
       setBusy(true);
       setUiError(null);
       try {
-        return await submitPagoMovilRequest({
+        const created = await submitPagoMovilRequest({
           uid: authUser.uid,
           playerName: profile?.displayName || authUser.displayName || 'Ciclista',
           ...payload,
         });
+        void loadUserPagoMovilData(true);
+        return created;
       } catch (err) {
         setUiError(
           err instanceof Error ? err.message : 'No se pudo enviar la validación PagoMóvil.'
@@ -526,7 +617,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [authUser, profile?.displayName]
+    [authUser, profile?.displayName, loadUserPagoMovilData]
   );
 
   const handleApprovePagoMovil = useCallback(
@@ -535,7 +626,12 @@ export default function App() {
       setBusy(true);
       setUiError(null);
       try {
-        return await approvePagoMovilRequest(requestId, authUser.uid);
+        const added = await approvePagoMovilRequest(requestId, authUser.uid);
+        void Promise.all([
+          loadAdminPagoMovilData(true),
+          refreshUserProfile(authUser.uid),
+        ]);
+        return added;
       } catch (err) {
         setUiError(
           err instanceof Error ? err.message : 'No se pudo aprobar el pago.'
@@ -545,7 +641,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [authUser, isAdminValidator]
+    [authUser, isAdminValidator, loadAdminPagoMovilData, refreshUserProfile]
   );
 
   const handleRejectPagoMovil = useCallback(
@@ -555,6 +651,7 @@ export default function App() {
       setUiError(null);
       try {
         await rejectPagoMovilRequest(requestId, authUser.uid, reason);
+        void loadAdminPagoMovilData(true);
         return true;
       } catch (err) {
         setUiError(
@@ -565,7 +662,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [authUser, isAdminValidator]
+    [authUser, isAdminValidator, loadAdminPagoMovilData]
   );
 
   const handleSaveCustomName = useCallback(
@@ -579,6 +676,7 @@ export default function App() {
           rawName,
           authUser.displayName || 'Ciclista'
         );
+        await refreshUserProfile(authUser.uid);
         return true;
       } catch (err) {
         setUiError(err instanceof Error ? err.message : 'No se pudo actualizar el nombre.');
@@ -587,7 +685,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [authUser]
+    [authUser, refreshUserProfile]
   );
 
   const handleSignIn = useCallback(async () => {
@@ -714,12 +812,13 @@ export default function App() {
     try {
       audioEngine.unlock();
       await payEntryAndMarkReady(activeMatchId, authUser.uid);
+      void refreshUserProfile(authUser.uid);
     } catch (err) {
       setUiError(err instanceof Error ? err.message : 'No se pudo confirmar inscripción.');
     } finally {
       setBusy(false);
     }
-  }, [authUser, activeMatchId, audioEngine]);
+  }, [authUser, activeMatchId, audioEngine, refreshUserProfile]);
 
   const handleLeaveWaitingRoom = useCallback(async () => {
     if (!authUser || !activeMatchId) return;
@@ -730,12 +829,13 @@ export default function App() {
       setActiveMatchId(null);
       setActiveMatch(null);
       setMatchPlayers([]);
+      void refreshUserProfile(authUser.uid);
     } catch (err) {
       setUiError(err instanceof Error ? err.message : 'No se pudo salir de la sala.');
     } finally {
       setBusy(false);
     }
-  }, [authUser, activeMatchId]);
+  }, [authUser, activeMatchId, refreshUserProfile]);
 
   const handleStartSoloPractice = useCallback(() => {
     audioEngine.unlock();
@@ -769,6 +869,7 @@ export default function App() {
     if (activeMatchId && authUser) {
       try {
         await abandonMultiplayerMatch(activeMatchId, authUser.uid);
+        void refreshUserProfile(authUser.uid);
       } catch (err) {
         console.error(err);
       }
@@ -779,7 +880,7 @@ export default function App() {
     setMultiplayerOutcome(null);
     gearCommandRef.current.resetTrigger += 1;
     setInMenu(true);
-  }, [activeMatchId, authUser]);
+  }, [activeMatchId, authUser, refreshUserProfile]);
 
   const handleLivePositionSync = useCallback(
     (snapshot: {
@@ -899,12 +1000,13 @@ export default function App() {
             place,
             prize: prize || expectedPrize,
           });
+          void refreshUserProfile(authUser.uid);
         } catch (err) {
           console.error('Error al registrar llegada:', err);
         }
       }
     },
-    [activeMatchId, authUser, profile, activeMatch, equippedLoadout.bikeModelId]
+    [activeMatchId, authUser, profile, activeMatch, equippedLoadout.bikeModelId, refreshUserProfile]
   );
 
   useEffect(() => {
@@ -1388,6 +1490,11 @@ export default function App() {
             setStreakNowMs(Date.now());
             setStreakModalOpen(true);
           }}
+          onRefreshRooms={() => void loadWaitingRooms(true)}
+          refreshingRooms={refreshingRooms}
+          onOpenRankingTab={() => void loadLeaderboard(false)}
+          onRefreshLeaderboard={() => void loadLeaderboard(true)}
+          refreshingLeaderboard={refreshingLeaderboard}
         />
       )}
 
@@ -1457,6 +1564,11 @@ export default function App() {
         onSubmitPagoMovil={handleSubmitPagoMovil}
         onApprovePagoMovil={handleApprovePagoMovil}
         onRejectPagoMovil={handleRejectPagoMovil}
+        onOpenAdminTab={() => setCoinShopAdminOpened(true)}
+        onRefreshShopData={() => void loadUserPagoMovilData(true)}
+        refreshingShop={refreshingShop}
+        onRefreshAdminData={() => void loadAdminPagoMovilData(true)}
+        refreshingAdmin={refreshingAdmin}
       />
 
       {/* Responsive Top HUD during active race (hidden once finish menu takes over) */}

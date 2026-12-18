@@ -17,6 +17,8 @@ export interface ProceduralTextureSet {
   barkMap: THREE.CanvasTexture;
   pineNeedleMap: THREE.CanvasTexture;
   leafCanopyMap: THREE.CanvasTexture;
+  leafClusterMap: THREE.CanvasTexture;
+  pineFrondMap: THREE.CanvasTexture;
   buildingFacadeMap: THREE.CanvasTexture;
   roofMap: THREE.CanvasTexture;
   contactShadowMap: THREE.CanvasTexture;
@@ -479,25 +481,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   grassTuftMap.colorSpace = THREE.SRGBColorSpace;
   grassTuftMap.anisotropy = maxAnisotropy;
 
-  // 3d. Organic Tree Bark Texture (256x256)
+  // 3d. Organic Furrowed Mountain Tree Bark Texture (256x256)
   const barkCanvas = document.createElement('canvas');
   barkCanvas.width = 256;
   barkCanvas.height = 256;
   const bCtx = barkCanvas.getContext('2d')!;
-  bCtx.fillStyle = '#4e3929';
+  bCtx.fillStyle = '#4e3a2b';
   bCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 950; i++) {
     const x = hash2(i, 1, 101) * 256;
     const y = hash2(i, 2, 102) * 256;
-    const h = 18 + hash2(i, 3, 103) * 44;
+    const h = 20 + hash2(i, 3, 103) * 48;
     const tone = hash2(i, 4, 104);
     bCtx.fillStyle =
-      tone > 0.65
-        ? 'rgba(118, 90, 68, 0.45)'
-        : tone > 0.25
-        ? 'rgba(54, 37, 25, 0.52)'
-        : 'rgba(32, 22, 15, 0.58)';
-    bCtx.fillRect(x, y, 3 + tone * 4, h);
+      tone > 0.72
+        ? 'rgba(132, 106, 82, 0.44)'
+        : tone > 0.34
+        ? 'rgba(54, 38, 26, 0.56)'
+        : 'rgba(26, 18, 12, 0.64)';
+    bCtx.fillRect(x, y, 2.5 + tone * 4.5, h);
   }
   const barkMap = new THREE.CanvasTexture(barkCanvas);
   barkMap.wrapS = THREE.RepeatWrapping;
@@ -563,6 +565,152 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   leafCanopyMap.wrapT = THREE.RepeatWrapping;
   leafCanopyMap.colorSpace = THREE.SRGBColorSpace;
   leafCanopyMap.anisotropy = maxAnisotropy;
+
+  // 3e-ii. Crisp Alpha-Cutout Broadleaf Twig Cluster Texture for URP-style Tree Cards (256x256)
+  const clusterCanvas = document.createElement('canvas');
+  clusterCanvas.width = 256;
+  clusterCanvas.height = 256;
+  const clCtx = clusterCanvas.getContext('2d')!;
+  clCtx.clearRect(0, 0, 256, 256);
+
+  // Inner woody branching twigs
+  clCtx.strokeStyle = '#4e3b28';
+  clCtx.lineCap = 'round';
+  clCtx.lineWidth = 4;
+  clCtx.beginPath();
+  clCtx.moveTo(128, 232);
+  clCtx.quadraticCurveTo(126, 158, 128, 86);
+  clCtx.stroke();
+  for (let t = 0; t < 6; t++) {
+    const ang = -Math.PI * 0.85 + (t / 5) * Math.PI * 0.7;
+    const startY = 178 - (t % 3) * 28;
+    clCtx.lineWidth = 2.6;
+    clCtx.beginPath();
+    clCtx.moveTo(128, startY);
+    clCtx.lineTo(128 + Math.cos(ang) * 74, startY + Math.sin(ang) * 68);
+    clCtx.stroke();
+  }
+
+  // Paint 120 crisp pointed serrated leaves with sunlit gradient + light midrib veins and airy sky gaps
+  for (let i = 0; i < 120; i++) {
+    const ring = Math.sqrt(hash2(i, 1, 211));
+    const theta = hash2(i, 2, 212) * Math.PI * 2;
+    const rad = 14 + ring * 94;
+    const lx = 128 + Math.cos(theta) * rad;
+    const ly = 126 + Math.sin(theta) * rad * 0.92;
+    const leafLen = 18 + hash2(i, 3, 213) * 18;
+    const leafWid = leafLen * (0.42 + hash2(i, 4, 214) * 0.16);
+    const leafAngle = theta + (hash2(i, 5, 215) - 0.5) * 0.85;
+    const tone = hash2(i, 6, 216);
+
+    clCtx.save();
+    clCtx.translate(lx, ly);
+    clCtx.rotate(leafAngle);
+
+    const grad = clCtx.createLinearGradient(-leafLen * 0.4, 0, leafLen * 0.7, 0);
+    if (tone > 0.68) {
+      grad.addColorStop(0, '#6a8e36');
+      grad.addColorStop(1, '#a9c75a');
+    } else if (tone > 0.3) {
+      grad.addColorStop(0, '#446b28');
+      grad.addColorStop(1, '#7ca342');
+    } else {
+      grad.addColorStop(0, '#2a4a1b');
+      grad.addColorStop(1, '#527c2f');
+    }
+
+    clCtx.fillStyle = grad;
+    clCtx.beginPath();
+    clCtx.moveTo(-leafLen * 0.35, 0);
+    clCtx.quadraticCurveTo(leafLen * 0.12, -leafWid, leafLen * 0.72, 0);
+    clCtx.quadraticCurveTo(leafLen * 0.12, leafWid, -leafLen * 0.35, 0);
+    clCtx.closePath();
+    clCtx.fill();
+
+    // Fine sunlit leaf spine
+    clCtx.strokeStyle = 'rgba(218, 236, 152, 0.32)';
+    clCtx.lineWidth = 1;
+    clCtx.beginPath();
+    clCtx.moveTo(-leafLen * 0.28, 0);
+    clCtx.lineTo(leafLen * 0.56, 0);
+    clCtx.stroke();
+
+    clCtx.restore();
+  }
+  const leafClusterMap = new THREE.CanvasTexture(clusterCanvas);
+  leafClusterMap.colorSpace = THREE.SRGBColorSpace;
+  leafClusterMap.anisotropy = maxAnisotropy;
+
+  // 3e-iii. Crisp Alpha-Cutout Conifer Pine Frond Bough Texture (256x256)
+  const frondCanvas = document.createElement('canvas');
+  frondCanvas.width = 256;
+  frondCanvas.height = 256;
+  const frCtx = frondCanvas.getContext('2d')!;
+  frCtx.clearRect(0, 0, 256, 256);
+
+  // Main woody pine bough spine from bottom-center (128, 248) to tip (128, 18)
+  frCtx.strokeStyle = '#4c3826';
+  frCtx.lineWidth = 5;
+  frCtx.lineCap = 'round';
+  frCtx.beginPath();
+  frCtx.moveTo(128, 248);
+  frCtx.lineTo(128, 22);
+  frCtx.stroke();
+
+  // Side sub-branches & dense layered pine needle sprays tapering to a point
+  for (let row = 0; row < 16; row++) {
+    const t = row / 15; // 0 at base -> 1 at tip
+    const yBase = 236 - t * 204;
+    const span = (1 - t * 0.84) * 102;
+    for (const side of [-1, 1]) {
+      const subLen = span * (0.85 + hash2(row, side + 2, 231) * 0.25);
+      const endX = 128 + side * subLen;
+      const endY = yBase - subLen * 0.34;
+      frCtx.strokeStyle = '#463322';
+      frCtx.lineWidth = Math.max(1.4, (1 - t) * 3.2);
+      frCtx.beginPath();
+      frCtx.moveTo(128, yBase);
+      frCtx.lineTo(endX, endY);
+      frCtx.stroke();
+
+      const needleCount = Math.max(12, Math.round(subLen * 0.48));
+      for (let k = 0; k < needleCount; k++) {
+        const u = k / needleCount;
+        const bx = 128 + (endX - 128) * u;
+        const by = yBase + (endY - yBase) * u;
+        const fan = (hash2(row * 31 + k, side + 4, 233) - 0.5) * 1.45;
+        const nLen = 11 + hash2(row * 17 + k, 7, 234) * 16;
+        const tone = hash2(row * 23 + k, 9, 235);
+        const dirAng = Math.atan2(endX - 128, -(endY - yBase)) + fan;
+
+        frCtx.strokeStyle =
+          tone > 0.72
+            ? '#7fa34f'
+            : tone > 0.34
+            ? '#476e33'
+            : '#223e21';
+        frCtx.lineWidth = 1.9;
+        frCtx.beginPath();
+        frCtx.moveTo(bx, by);
+        frCtx.lineTo(bx + Math.sin(dirAng) * nLen, by - Math.cos(dirAng) * nLen);
+        frCtx.stroke();
+      }
+    }
+  }
+  // Tip crown needles
+  for (let k = 0; k < 28; k++) {
+    const ang = (hash2(k, 1, 241) - 0.5) * 1.1;
+    const nLen = 12 + hash2(k, 2, 242) * 14;
+    frCtx.strokeStyle = k % 3 === 0 ? '#85a953' : '#4a7236';
+    frCtx.lineWidth = 1.9;
+    frCtx.beginPath();
+    frCtx.moveTo(128, 28);
+    frCtx.lineTo(128 + Math.sin(ang) * nLen, 28 - Math.cos(ang) * nLen);
+    frCtx.stroke();
+  }
+  const pineFrondMap = new THREE.CanvasTexture(frondCanvas);
+  pineFrondMap.colorSpace = THREE.SRGBColorSpace;
+  pineFrondMap.anisotropy = maxAnisotropy;
 
   // 4. Photoreal Urbanismo Felipe Acosta multi-story concrete apartment facade texture
   const facadeCanvas = document.createElement('canvas');
@@ -666,6 +814,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     barkMap,
     pineNeedleMap,
     leafCanopyMap,
+    leafClusterMap,
+    pineFrondMap,
     buildingFacadeMap,
     roofMap,
     contactShadowMap,
@@ -686,6 +836,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       barkMap.dispose();
       pineNeedleMap.dispose();
       leafCanopyMap.dispose();
+      leafClusterMap.dispose();
+      pineFrondMap.dispose();
       buildingFacadeMap.dispose();
       roofMap.dispose();
       contactShadowMap.dispose();

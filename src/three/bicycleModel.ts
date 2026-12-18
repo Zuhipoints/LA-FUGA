@@ -102,6 +102,184 @@ function makeCurvedTube(
   return mesh;
 }
 
+function makeSculptedLimbBetween(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  radiiStops: ReadonlyArray<[number, number]>,
+  material: THREE.Material,
+  radialSegs = 12,
+  castShadow = true
+): THREE.Mesh {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = Math.max(0.01, dir.length());
+  const half = len * 0.5;
+  const pts = radiiStops.map(([t, r]) => new THREE.Vector2(r, (0.5 - t) * len));
+  const geo = new THREE.LatheGeometry(pts, radialSegs);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  // t=0 sits at +half (+Y) -> point +Y from b back toward a so a is t=0 and b is t=1
+  const upToA = new THREE.Vector3().subVectors(a, b).normalize();
+  mesh.quaternion.setFromUnitVectors(_upAxis, upToA);
+  mesh.castShadow = castShadow;
+  void half;
+  return mesh;
+}
+
+interface SharedRiderTextureCache {
+  clothNormalMap: THREE.DataTexture;
+  skinNormalMap: THREE.DataTexture;
+  leatherNormalMap: THREE.DataTexture;
+  carbonNormalMap: THREE.DataTexture;
+  tireRubberTex: THREE.CanvasTexture;
+  rotorTex: THREE.CanvasTexture;
+}
+
+let _sharedRiderTextures: SharedRiderTextureCache | null = null;
+
+function buildNormalMapFromHeight(
+  size: number,
+  heightFn: (x: number, y: number) => number,
+  repeat: number,
+  strength = 1.0
+): THREE.DataTexture {
+  const heights = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      heights[y * size + x] = heightFn(x, y);
+    }
+  }
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+      const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+      const inv = 1 / Math.hypot(-dx, -dy, 1);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(((-dx * inv) * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round(((-dy * inv) * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getSharedRiderTextures(): SharedRiderTextureCache {
+  if (_sharedRiderTextures) return _sharedRiderTextures;
+
+  // 1. Diagonal twill + soft fabric tension fold normal map
+  const clothNormalMap = buildNormalMapFromHeight(
+    128,
+    (x, y) => {
+      const u = x / 128;
+      const v = y / 128;
+      const twill = Math.sin((u + v) * Math.PI * 36) * 0.18 + Math.cos((u - v) * Math.PI * 36) * 0.14;
+      const fold =
+        Math.sin(u * Math.PI * 4 + Math.sin(v * Math.PI * 2) * 1.4) * 0.34 +
+        Math.cos(v * Math.PI * 6 + u * 2.1) * 0.16;
+      return twill + fold;
+    },
+    5,
+    1.15
+  );
+
+  // 2. Organic dermal skin pore + subtle collagen micro-relief normal map
+  const skinNormalMap = buildNormalMapFromHeight(
+    128,
+    (x, y) => {
+      const u = x / 128;
+      const v = y / 128;
+      const hash = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const micro = (hash - Math.floor(hash) - 0.5) * 0.22;
+      const pore =
+        Math.sin(u * Math.PI * 28) * Math.cos(v * Math.PI * 28) * 0.1 +
+        Math.sin((u * 0.7 + v * 1.3) * Math.PI * 16) * 0.08;
+      return micro + pore;
+    },
+    3,
+    0.72
+  );
+
+  // 3. Pebbled leather / suede grain normal map for sneakers, boots & gloves
+  const leatherNormalMap = buildNormalMapFromHeight(
+    128,
+    (x, y) => {
+      const u = x / 128;
+      const v = y / 128;
+      const cell =
+        Math.sin(u * Math.PI * 22 + Math.cos(v * Math.PI * 18) * 1.2) *
+        Math.cos(v * Math.PI * 22 - Math.sin(u * Math.PI * 14) * 1.1);
+      const grain = Math.sin(x * 0.9 + y * 1.7) * 0.14;
+      return cell * 0.35 + grain;
+    },
+    4,
+    1.25
+  );
+
+  // 4. 3K twill carbon fiber weave normal map
+  const carbonNormalMap = buildNormalMapFromHeight(
+    64,
+    (x, y) => {
+      const u = x / 64;
+      const v = y / 64;
+      const warp = Math.sin((u + v) * Math.PI * 16);
+      const weft = Math.cos((u - v) * Math.PI * 16);
+      return warp * 0.25 + weft * 0.2;
+    },
+    6,
+    1.3
+  );
+
+  _sharedRiderTextures = {
+    clothNormalMap,
+    skinNormalMap,
+    leatherNormalMap,
+    carbonNormalMap,
+    tireRubberTex: createTireRubberTexture(),
+    rotorTex: createRotorTexture(),
+  };
+  return _sharedRiderTextures;
+}
+
+function applyUrpCharacterShader(
+  mat: THREE.Material,
+  mode: 'skin' | 'cloth'
+): void {
+  mat.customProgramCacheKey = () => `urp_char_${mode}_v1`;
+  mat.onBeforeCompile = (shader) => {
+    const injectSnippet =
+      mode === 'skin'
+        ? `#include <lights_fragment_end>
+        vec3 urpViewDir = normalize(vViewPosition);
+        float urpNdotV = clamp(abs(dot(normal, urpViewDir)), 0.0, 1.0);
+        float urpRim = pow(1.0 - urpNdotV, 2.25);
+        float urpSkyUp = clamp(normal.y * 0.45 + 0.55, 0.2, 1.0);
+        float urpSceneLuma = clamp(dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.333)) * 1.15 + 0.18, 0.08, 1.0);
+        vec3 urpDermalTint = mix(vec3(0.94, 0.35, 0.22), diffuseColor.rgb * 1.18, 0.45);
+        reflectedLight.indirectDiffuse += urpDermalTint * (0.095 + 0.26 * urpRim) * urpSkyUp * urpSceneLuma;`
+        : `#include <lights_fragment_end>
+        vec3 urpClothView = normalize(vViewPosition);
+        float urpClothNdotV = clamp(abs(dot(normal, urpClothView)), 0.0, 1.0);
+        float urpClothRim = pow(1.0 - urpClothNdotV, 2.75);
+        float urpClothLuma = clamp(dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.333)) + 0.12, 0.06, 1.0);
+        reflectedLight.indirectDiffuse += mix(diffuseColor.rgb, vec3(1.0), 0.24) * urpClothRim * 0.16 * urpClothLuma;`;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      injectSnippet
+    );
+  };
+}
+
 function createTorsoJerseyTexture(
   jerseyColor: string,
   accentColor: string,
@@ -112,73 +290,487 @@ function createTorsoJerseyTexture(
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Base fabric tone (LatheGeometry u=0 / u=1 is BACK +Z, u=0.5 is CHEST -Z; v=1 is top, v=0 is waist)
-    const base = new THREE.Color(jerseyColor);
-    const shaded = base.clone().lerp(new THREE.Color('#090d16'), 0.24);
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, `#${base.getHexString()}`);
-    grad.addColorStop(0.65, `#${base.getHexString()}`);
-    grad.addColorStop(1, `#${shaded.getHexString()}`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
+    // UV mapping on LatheGeometry: u=0/1 (x=0,512) is BACK spine (+Z), u=0.5 (x=256) is FRONT chest (-Z), y=0 neck, y=256 waist
+    if (chestSkin === 'spiderman') {
+      // Tactical Crimson & Cobalt Spider-Suit with integrated front/back emblems & muscle shading
+      const blueGrad = ctx.createLinearGradient(0, 0, 0, 256);
+      blueGrad.addColorStop(0, '#1d4ed8');
+      blueGrad.addColorStop(0.55, '#1e3a8a');
+      blueGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = blueGrad;
+      ctx.fillRect(0, 0, 512, 256);
 
-    // Subtle athletic cloth weave lines
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.028)';
-    for (let y = 0; y < 256; y += 4) ctx.fillRect(0, y, 512, 1);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.04)';
-    for (let x = 0; x < 512; x += 4) ctx.fillRect(x, 0, 1, 256);
+      const drawRedPanelGrad = (x0: number, y0: number, w: number, h: number) => {
+        const rg = ctx.createLinearGradient(0, y0, 0, y0 + h);
+        rg.addColorStop(0, '#ef4444');
+        rg.addColorStop(0.5, '#dc2626');
+        rg.addColorStop(1, '#991b1b');
+        ctx.fillStyle = rg;
+        ctx.fillRect(x0, y0, w, h);
+      };
 
-    if (!chestSkin) {
-      // Side ergonomic mesh panels (at left/right ribs u=0.25 -> x=128 and u=0.75 -> x=384)
-      ctx.fillStyle = 'rgba(10, 14, 23, 0.36)';
-      ctx.fillRect(102, 54, 52, 178);
-      ctx.fillRect(358, 54, 52, 178);
+      // Front crimson chest/abs diamond & shoulder yoke (x=256)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(132, 0);
+      ctx.lineTo(380, 0);
+      ctx.lineTo(342, 74);
+      ctx.lineTo(306, 152);
+      ctx.lineTo(296, 256);
+      ctx.lineTo(216, 256);
+      ctx.lineTo(206, 152);
+      ctx.lineTo(170, 74);
+      ctx.closePath();
+      ctx.clip();
+      drawRedPanelGrad(128, 0, 256, 256);
+      ctx.restore();
 
-      // Sleek horizontal racing chest band across front (x=256)
-      ctx.fillStyle = 'rgba(10, 14, 23, 0.72)';
-      ctx.fillRect(172, 74, 168, 44);
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(172, 72, 168, 3);
-      ctx.fillRect(172, 118, 168, 3);
+      // Back crimson upper yoke + tapered spine panel (wraps across x=0 / x=512 seam)
+      for (const cx of [0, 512]) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(cx - 120, 0);
+        ctx.lineTo(cx + 120, 0);
+        ctx.lineTo(cx + 82, 86);
+        ctx.lineTo(cx + 52, 200);
+        ctx.lineTo(cx + 38, 256);
+        ctx.lineTo(cx - 38, 256);
+        ctx.lineTo(cx - 52, 200);
+        ctx.lineTo(cx - 82, 86);
+        ctx.closePath();
+        ctx.clip();
+        drawRedPanelGrad(cx - 125, 0, 250, 256);
+        ctx.restore();
+      }
 
-      // Front "LA FUGA" crisp athletic print baked directly into jersey UVs
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '800 22px "Oxanium", "Segoe UI", Arial, sans-serif';
+      // Red waist belt band
+      drawRedPanelGrad(0, 224, 512, 32);
+
+      // Clean web grid over suit + dark muscle contour shading
+      ctx.strokeStyle = 'rgba(9, 13, 22, 0.72)';
+      ctx.lineWidth = 1.6;
+      for (let y = 18; y < 248; y += 22) {
+        ctx.beginPath();
+        for (let x = 0; x <= 512; x += 16) {
+          const sag = Math.abs(Math.sin((x / 512) * Math.PI * 8)) * 4.5;
+          if (x === 0) ctx.moveTo(x, y + sag);
+          else ctx.lineTo(x, y + sag);
+        }
+        ctx.stroke();
+      }
+      for (let x = 16; x < 512; x += 28) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, 256);
+        ctx.stroke();
+      }
+
+      // Crisp black piping outlines along suit panel edges
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(170, 74);
+      ctx.lineTo(206, 152);
+      ctx.lineTo(216, 256);
+      ctx.moveTo(342, 74);
+      ctx.lineTo(306, 152);
+      ctx.lineTo(296, 256);
+      ctx.stroke();
+
+      // Pectoral & six-pack contour shading
+      ctx.strokeStyle = 'rgba(5, 8, 15, 0.38)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(192, 92);
+      ctx.quadraticCurveTo(226, 114, 256, 98);
+      ctx.quadraticCurveTo(286, 114, 320, 92);
+      ctx.stroke();
+
+      // Integrated Front Chest Black Spider Emblem (x=256, y=94)
+      ctx.fillStyle = '#05070c';
+      ctx.strokeStyle = '#05070c';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.ellipse(256, 102, 10, 16, 0, 0, Math.PI * 2);
+      ctx.ellipse(256, 80, 6, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const side of [-1, 1]) {
+        const legs = [
+          [8, -14, 24, -34, 32, -48],
+          [10, -5, 32, -14, 42, -26],
+          [10, 6, 32, 18, 40, 34],
+          [7, 14, 22, 34, 28, 52],
+        ];
+        for (const [x1, y1, x2, y2, x3, y3] of legs) {
+          ctx.beginPath();
+          ctx.moveTo(256 + side * x1, 94 + y1);
+          ctx.lineTo(256 + side * x2, 94 + y2);
+          ctx.lineTo(256 + side * x3, 94 + y3);
+          ctx.stroke();
+        }
+      }
+
+      // Integrated Back Spider Emblem across x=0 / x=512
+      for (const cx of [0, 512]) {
+        ctx.fillStyle = '#05070c';
+        ctx.strokeStyle = '#05070c';
+        ctx.lineWidth = 5.5;
+        ctx.beginPath();
+        ctx.ellipse(cx, 108, 14, 20, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, 82, 8, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        for (const side of [-1, 1]) {
+          const bLegs = [
+            [10, -16, 32, -38, 42, -56],
+            [12, -6, 38, -18, 50, -32],
+            [12, 8, 38, 22, 48, 42],
+            [9, 18, 28, 40, 34, 62],
+          ];
+          for (const [x1, y1, x2, y2, x3, y3] of bLegs) {
+            ctx.beginPath();
+            ctx.moveTo(cx + side * x1, 98 + y1);
+            ctx.lineTo(cx + side * x2, 98 + y2);
+            ctx.lineTo(cx + side * x3, 98 + y3);
+            ctx.stroke();
+          }
+        }
+      }
+    } else if (chestSkin === 'superman') {
+      // Sculpted Kryptonian royal-blue armor-weave suit + integrated S-crest
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, '#2563eb');
+      grad.addColorStop(0.5, '#1d4ed8');
+      grad.addColorStop(1, '#1e3a8a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+
+      // Subtle Kryptonian hexagonal armor weave
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1;
+      for (let y = 0; y < 256; y += 10) {
+        for (let x = 0; x < 512; x += 14) {
+          ctx.strokeRect(x + ((y / 10) % 2) * 7, y, 10, 8);
+        }
+      }
+
+      // Metallic seam piping & sculpted pectoral/ribcage/lat shading
+      ctx.strokeStyle = 'rgba(9, 18, 48, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(188, 92);
+      ctx.quadraticCurveTo(222, 118, 256, 102);
+      ctx.quadraticCurveTo(290, 118, 324, 92);
+      ctx.moveTo(256, 104);
+      ctx.lineTo(256, 232);
+      ctx.stroke();
+
+      for (const ay of [136, 168, 200]) {
+        ctx.strokeStyle = 'rgba(9, 18, 48, 0.35)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(220, ay);
+        ctx.quadraticCurveTo(256, ay + 6, 292, ay);
+        ctx.stroke();
+      }
+
+      // Oblique metallic armor trim along flanks
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(156, 48);
+      ctx.quadraticCurveTo(186, 148, 208, 248);
+      ctx.moveTo(356, 48);
+      ctx.quadraticCurveTo(326, 148, 304, 248);
+      ctx.stroke();
+
+      // Integrated Crimson & Gold Pentagonal 'S' Crest at chest (x=256, y=90)
+      ctx.save();
+      ctx.translate(256, 88);
+      ctx.beginPath();
+      ctx.moveTo(-42, -32);
+      ctx.lineTo(42, -32);
+      ctx.lineTo(58, -8);
+      ctx.lineTo(0, 42);
+      ctx.lineTo(-58, -8);
+      ctx.closePath();
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#dc2626';
+      ctx.stroke();
+
+      ctx.fillStyle = '#dc2626';
+      ctx.font = '900 54px Georgia, serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('LA FUGA', 256, 97);
-
-      // Back racing shoulder band (wraps around seam u=0 -> x=0 and x=512)
-      ctx.fillStyle = 'rgba(10, 14, 23, 0.72)';
-      ctx.fillRect(0, 68, 86, 48);
-      ctx.fillRect(426, 68, 86, 48);
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(0, 66, 86, 3);
-      ctx.fillRect(426, 66, 86, 3);
-      ctx.fillRect(0, 116, 86, 3);
-      ctx.fillRect(426, 116, 86, 3);
-
-      // Draw "LA FUGA" split seamlessly across x=0 / x=512 back seam
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '800 24px "Oxanium", "Segoe UI", Arial, sans-serif';
-      ctx.fillText('LA FUGA', 0, 93);
-      ctx.fillText('LA FUGA', 512, 93);
-
-      // Subtle dorsal race number plate lower back
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
-      ctx.fillRect(0, 146, 34, 34);
-      ctx.fillRect(478, 146, 34, 34);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 18px "JetBrains Mono", monospace';
-      ctx.fillText('07', 0, 164);
-      ctx.fillText('07', 512, 164);
+      ctx.fillText('S', 0, 2);
+      ctx.restore();
     } else if (chestSkin === 'policia') {
-      // Tactical pocket flaps & stitched shirt placket
-      ctx.fillStyle = 'rgba(10, 15, 28, 0.35)';
-      ctx.fillRect(194, 82, 40, 36);
-      ctx.fillRect(278, 82, 40, 36);
+      // Tactical Police Cycling Patrol Uniform (stitched pockets, painted tie, shield, and back POLICÍA lettering)
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, '#1e3a5f');
+      grad.addColorStop(0.5, '#172554');
+      grad.addColorStop(1, '#091128');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+
+      // Dark tactical shoulder raglan panels
+      ctx.fillStyle = 'rgba(9, 13, 24, 0.55)';
+      ctx.fillRect(80, 0, 74, 86);
+      ctx.fillRect(358, 0, 74, 86);
+
+      // Tailored chest placket & silk tie seamlessly integrated into chest
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath();
+      ctx.moveTo(246, 20);
+      ctx.lineTo(266, 20);
+      ctx.lineTo(269, 178);
+      ctx.lineTo(256, 196);
+      ctx.lineTo(243, 178);
+      ctx.closePath();
+      ctx.fill();
+
+      // Gold tie bar
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(254, 48, 4, 180);
+      ctx.fillRect(245, 114, 22, 5);
+
+      // Pleated buttoned chest pockets
+      for (const px of [184, 286]) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+        ctx.fillRect(px, 78, 46, 48);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px, 78, 46, 48);
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(px + 23, 92, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Integrated Gold Shield Badge on left chest (rider's right = x=206, y=68)
+      ctx.save();
+      ctx.translate(207, 68);
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.quadraticCurveTo(16, -12, 20, -2);
+      ctx.quadraticCurveTo(16, 18, 0, 24);
+      ctx.quadraticCurveTo(-16, 18, -20, -2);
+      ctx.quadraticCurveTo(-16, -12, 0, -18);
+      ctx.closePath();
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#78350f';
+      ctx.stroke();
+      ctx.fillStyle = '#1e3a8a';
+      ctx.font = '900 13px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★', 0, 2);
+      ctx.restore();
+
+      // High-visibility POLICÍA reflex band on back (split cleanly at x=0 / x=512)
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, 62, 108, 36);
+      ctx.fillRect(404, 62, 108, 36);
+      ctx.fillStyle = '#091128';
+      ctx.font = '900 22px "Oxanium", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('POLICÍA', 0, 81);
+      ctx.fillText('POLICÍA', 512, 81);
+    } else if (chestSkin === 'hulk') {
+      // Sculpted Gamma-Green Muscular Anatomy + Torn Purple Waist Transition
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, '#65a30d');
+      grad.addColorStop(0.55, '#4d8b31');
+      grad.addColorStop(1, '#366522');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+
+      // Pectoral & six-pack shadow depth + dorsal spine furrow
+      ctx.strokeStyle = 'rgba(20, 48, 12, 0.5)';
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(166, 86);
+      ctx.quadraticCurveTo(212, 118, 256, 98);
+      ctx.quadraticCurveTo(300, 118, 346, 86);
+      ctx.moveTo(256, 74);
+      ctx.lineTo(256, 218);
+      ctx.stroke();
+
+      for (const ay of [130, 162, 192]) {
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(216, ay);
+        ctx.quadraticCurveTo(256, ay + 6, 296, ay);
+        ctx.stroke();
+      }
+      // Serratus ribs along flanks
+      ctx.lineWidth = 4;
+      for (let r = 0; r < 3; r++) {
+        ctx.beginPath();
+        ctx.moveTo(176, 126 + r * 22);
+        ctx.lineTo(202, 138 + r * 22);
+        ctx.moveTo(336, 126 + r * 22);
+        ctx.lineTo(310, 138 + r * 22);
+        ctx.stroke();
+      }
+      // Spine groove on back (x=0 / x=512)
+      for (const bx of [0, 512]) {
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(bx, 38);
+        ctx.lineTo(bx, 216);
+        ctx.stroke();
+      }
+      // Subtle gamma veins
+      ctx.strokeStyle = 'rgba(132, 204, 22, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(194, 52);
+      ctx.quadraticCurveTo(212, 74, 226, 92);
+      ctx.moveTo(318, 52);
+      ctx.quadraticCurveTo(300, 74, 286, 92);
+      ctx.stroke();
+    } else if (chestSkin === 'vaquero') {
+      // Woven Western Plaid Shirt + Tailored Stitched Leather Vest integrated into torso UVs
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+      for (let i = 0; i < 512; i += 32) ctx.fillRect(i, 0, 10, 256);
+      for (let j = 0; j < 256; j += 32) ctx.fillRect(0, j, 512, 10);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      for (let i = 16; i < 512; i += 32) ctx.fillRect(i, 0, 5, 256);
+      for (let j = 16; j < 256; j += 32) ctx.fillRect(0, j, 512, 5);
+
+      // Tailored Dark Distressed Leather Vest Panels (open front V placket at x=240..272)
+      const leatherGrad = ctx.createLinearGradient(0, 26, 0, 245);
+      leatherGrad.addColorStop(0, '#78350f');
+      leatherGrad.addColorStop(0.5, '#5c260a');
+      leatherGrad.addColorStop(1, '#451a03');
+      ctx.fillStyle = leatherGrad;
+      ctx.fillRect(156, 36, 86, 210);
+      ctx.fillRect(270, 36, 86, 210);
+      ctx.fillRect(0, 34, 114, 212);
+      ctx.fillRect(398, 34, 114, 212);
+
+      // Saddle leather border stitching & brass snap buttons
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(160, 40, 78, 202);
+      ctx.strokeRect(274, 40, 78, 202);
+      ctx.setLineDash([]);
+
+      for (const by of [86, 134, 182]) {
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(234, by, 4, 0, Math.PI * 2);
+        ctx.arc(278, by, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Red bandana scarf collar wrap
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(0, 0, 512, 34);
+    } else {
+      // Standard Realistic URP Enduro / Trail Jersey matching attached reference screenshots
+      const base = new THREE.Color(jerseyColor);
+      const topLit = base.clone().lerp(new THREE.Color('#ffffff'), 0.08);
+      const shaded = base.clone().lerp(new THREE.Color('#090d16'), 0.34);
+      const darkRaglan = base.clone().lerp(new THREE.Color('#0b0f19'), 0.65);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, `#${topLit.getHexString()}`);
+      grad.addColorStop(0.55, `#${base.getHexString()}`);
+      grad.addColorStop(1, `#${shaded.getHexString()}`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+
+      // Dark raglan shoulder transition gradients (u=0.2..0.34 and u=0.66..0.80)
+      for (const sx of [128, 384]) {
+        const sGrad = ctx.createRadialGradient(sx, 54, 12, sx, 74, 92);
+        sGrad.addColorStop(0, `#${darkRaglan.getHexString()}`);
+        sGrad.addColorStop(1, 'rgba(9, 13, 22, 0)');
+        ctx.fillStyle = sGrad;
+        ctx.fillRect(sx - 96, 0, 192, 196);
+      }
+
+      // Baked multi-directional cloth tension folds & lumbar creases (reduces cylinder look!)
+      ctx.lineCap = 'round';
+      for (let f = 0; f < 6; f++) {
+        const fy = 122 + f * 20;
+        const fGrad = ctx.createLinearGradient(0, fy - 7, 0, fy + 7);
+        fGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        fGrad.addColorStop(0.5, 'rgba(5, 8, 16, 0.22)');
+        fGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, fy - 4);
+        ctx.bezierCurveTo(130, fy + (f % 2 === 0 ? 11 : -9), 380, fy + (f % 2 === 0 ? -9 : 11), 512, fy - 4);
+        ctx.lineTo(512, fy + 9);
+        ctx.bezierCurveTo(380, fy + (f % 2 === 0 ? 4 : 22), 130, fy + (f % 2 === 0 ? 22 : 4), 0, fy + 9);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Side breathable mesh panels
+      ctx.fillStyle = 'rgba(10, 14, 23, 0.42)';
+      ctx.fillRect(102, 52, 54, 184);
+      ctx.fillRect(356, 52, 54, 184);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.09)';
+      for (let py = 58; py < 230; py += 7) {
+        for (let px = 108; px < 152; px += 7) ctx.fillRect(px, py, 2, 2);
+        for (let px = 362; px < 406; px += 7) ctx.fillRect(px, py, 2, 2);
+      }
+
+      // Quarter-zip chest track & front medallion crest (x=256)
+      ctx.fillStyle = 'rgba(10, 14, 23, 0.62)';
+      ctx.fillRect(254, 8, 4, 62);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(253, 58, 6, 8);
+
+      ctx.fillStyle = 'rgba(10, 14, 23, 0.78)';
+      ctx.beginPath();
+      ctx.arc(256, 98, 40, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 17px "Oxanium", "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('LA FUGA', 256, 98);
+
+      // Bold Circular Racing Medallion on UPPER BACK (wraps seamlessly at x=0 / x=512 like image_c51e845c.png!)
+      for (const bx of [0, 512]) {
+        ctx.fillStyle = 'rgba(10, 14, 23, 0.85)';
+        ctx.beginPath();
+        ctx.arc(bx, 98, 48, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '900 18px "Oxanium", "Segoe UI", Arial, sans-serif';
+        ctx.fillText('LA FUGA', bx, 86);
+        ctx.fillStyle = accentColor;
+        ctx.font = '900 24px "JetBrains Mono", monospace';
+        ctx.fillText('07', bx, 114);
+      }
+
+      // Rear jersey pockets seam line
+      ctx.fillStyle = 'rgba(10, 14, 23, 0.34)';
+      ctx.fillRect(0, 174, 62, 60);
+      ctx.fillRect(450, 174, 62, 60);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(0, 172, 62, 2.5);
+      ctx.fillRect(450, 172, 62, 2.5);
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -241,28 +833,7 @@ function createRotorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createClothNormalMap(): THREE.DataTexture {
-  const size = 64;
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const wx = Math.sin((x / size) * Math.PI * 32) * 0.28;
-      const wy = Math.cos((y / size) * Math.PI * 32) * 0.28;
-      const inv = 1 / Math.hypot(wx, wy, 1);
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.round((wx * inv * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round((wy * inv * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
-      data[idx + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  tex.needsUpdate = true;
-  return tex;
-}
+// Unused legacy normal map removed in favor of getSharedRiderTextures()
 
 function createTireRubberTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -297,44 +868,53 @@ function createFaceSkinTexture(
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const base = new THREE.Color(skinHex);
-    const warmCheek = base.clone().lerp(new THREE.Color('#c85a48'), 0.28);
-    const shadowTone = base.clone().lerp(new THREE.Color('#5a2d1e'), 0.32);
-    const highlightTone = base.clone().lerp(new THREE.Color('#ffe6d5'), 0.22);
+    const warmCheek = base.clone().lerp(new THREE.Color('#c85542'), 0.34);
+    const shadowTone = base.clone().lerp(new THREE.Color('#4a2318'), 0.38);
+    const highlightTone = base.clone().lerp(new THREE.Color('#ffe8d8'), 0.26);
 
     ctx.fillStyle = `#${base.getHexString()}`;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle sunlit forehead / nose highlight
-    const foreGrad = ctx.createRadialGradient(256, 210, 12, 256, 210, 130);
-    foreGrad.addColorStop(0, `rgba(${Math.round(highlightTone.r * 255)},${Math.round(highlightTone.g * 255)},${Math.round(highlightTone.b * 255)},0.55)`);
+    // Subtle sunlit forehead, brow bone & nose-bridge dermal specular zone
+    const foreGrad = ctx.createRadialGradient(256, 208, 12, 256, 208, 134);
+    foreGrad.addColorStop(0, `rgba(${Math.round(highlightTone.r * 255)},${Math.round(highlightTone.g * 255)},${Math.round(highlightTone.b * 255)},0.58)`);
     foreGrad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = foreGrad;
-    ctx.fillRect(100, 110, 312, 200);
+    ctx.fillRect(96, 108, 320, 204);
 
-    // Warm cheekbones & sun-kissed nose bridge
-    for (const cx of [214, 298]) {
-      const cheekGrad = ctx.createRadialGradient(cx, 286, 4, cx, 286, 36);
-      cheekGrad.addColorStop(0, `rgba(${Math.round(warmCheek.r * 255)},${Math.round(warmCheek.g * 255)},${Math.round(warmCheek.b * 255)},0.45)`);
+    // Warm capillary flush on cheekbones, ears & nose bridge
+    for (const cx of [212, 300]) {
+      const cheekGrad = ctx.createRadialGradient(cx, 286, 4, cx, 286, 40);
+      cheekGrad.addColorStop(0, `rgba(${Math.round(warmCheek.r * 255)},${Math.round(warmCheek.g * 255)},${Math.round(warmCheek.b * 255)},0.48)`);
       cheekGrad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = cheekGrad;
-      ctx.fillRect(cx - 42, 240, 84, 92);
+      ctx.fillRect(cx - 46, 240, 92, 96);
+    }
+
+    // Subtle nasolabial & zygomatic hollow shading for URP portrait depth
+    ctx.strokeStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.18)`;
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(256 + side * 14, 294);
+      ctx.quadraticCurveTo(256 + side * 24, 308, 256 + side * 22, 326);
+      ctx.stroke();
     }
 
     // Jawline & lower chin subtle ambient occlusion
-    const jawGrad = ctx.createLinearGradient(0, 330, 0, 490);
+    const jawGrad = ctx.createLinearGradient(0, 330, 0, 495);
     jawGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    jawGrad.addColorStop(0.55, `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.28)`);
-    jawGrad.addColorStop(1, `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.5)`);
+    jawGrad.addColorStop(0.55, `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.32)`);
+    jawGrad.addColorStop(1, `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.56)`);
     ctx.fillStyle = jawGrad;
     ctx.fillRect(0, 330, 512, 182);
 
-    // Hair cap across scalp top & back/sides (u=0.5 is front face, u<0.31 or u>0.69 is sides/back)
+    // Hair cap across scalp top & back/sides with fine feathered hair strands
     ctx.fillStyle = hairHex;
     ctx.fillRect(0, 0, 512, 174);
-    // Back of head hair panel
     ctx.fillRect(0, 150, 152, 225);
     ctx.fillRect(360, 150, 152, 225);
-    // Tapered sideburns
     ctx.beginPath();
     ctx.moveTo(152, 165);
     ctx.lineTo(176, 170);
@@ -350,84 +930,106 @@ function createFaceSkinTexture(
     ctx.closePath();
     ctx.fill();
 
-    // Soft forehead hairline curve
+    // Soft forehead hairline curve + subtle baby-hair feathering
     ctx.fillStyle = `#${base.getHexString()}`;
     ctx.beginPath();
     ctx.ellipse(256, 202, 86, 46, 0, Math.PI, Math.PI * 2);
     ctx.fill();
 
-    // Athletic 5-o'clock stubble along lower jaw & chin
+    ctx.strokeStyle = hairHex;
+    ctx.lineWidth = 1.6;
+    for (let sx = 188; sx <= 324; sx += 8) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 168);
+      ctx.lineTo(sx + (sx - 256) * 0.06, 180 + Math.abs(sx - 256) * 0.08);
+      ctx.stroke();
+    }
+
+    // Athletic 5-o'clock stubble with micro-speckle texture along lower jaw
     if (hasStubble) {
       ctx.fillStyle = 'rgba(20, 16, 16, 0.16)';
       ctx.beginPath();
       ctx.ellipse(256, 368, 72, 48, 0, 0, Math.PI);
       ctx.fill();
+      ctx.fillStyle = 'rgba(15, 12, 12, 0.22)';
+      for (let sy = 334; sy < 394; sy += 5) {
+        for (let sx = 196; sx < 316; sx += 6) {
+          if (((sx * 7 + sy * 13) % 5) === 0) ctx.fillRect(sx, sy, 1.5, 1.5);
+        }
+      }
     }
 
-    // Expressive eyebrows
+    // Natural multi-stroke eyebrows
     ctx.strokeStyle = hairHex;
     ctx.lineCap = 'round';
-    ctx.lineWidth = 6.5;
-    // Left eye brow
+    ctx.lineWidth = 5.5;
     ctx.beginPath();
-    ctx.moveTo(212, 240);
-    ctx.quadraticCurveTo(227, 232, 242, 239);
+    ctx.moveTo(211, 240);
+    ctx.quadraticCurveTo(227, 231, 243, 239);
     ctx.stroke();
-    // Right eye brow
     ctx.beginPath();
-    ctx.moveTo(270, 239);
-    ctx.quadraticCurveTo(285, 232, 300, 240);
+    ctx.moveTo(269, 239);
+    ctx.quadraticCurveTo(285, 231, 301, 240);
     ctx.stroke();
 
-    // Eyes (sclera, iris, pupil, specular catchlight, upper lash line)
+    // Realistic eyes (soft orbit AO, shaded upper sclera, limbal iris ring, pupil, dual catchlights)
     for (const ex of [227, 285]) {
-      // Eye socket soft shadow
-      ctx.fillStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.32)`;
+      ctx.fillStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.36)`;
       ctx.beginPath();
-      ctx.ellipse(ex, 255, 16, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, 255, 17, 11, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sclera
-      ctx.fillStyle = '#f8f5f2';
+      ctx.fillStyle = '#f3efec';
       ctx.beginPath();
-      ctx.ellipse(ex, 256, 12.5, 6.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, 256, 12.6, 6.9, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Iris
-      ctx.fillStyle = '#2d1c14';
+      // Upper lid ambient shadow over sclera
+      ctx.fillStyle = 'rgba(30, 20, 18, 0.22)';
       ctx.beginPath();
-      ctx.arc(ex, 256, 5.6, 0, Math.PI * 2);
+      ctx.ellipse(ex, 252.5, 12.2, 3.2, 0, 0, Math.PI);
       ctx.fill();
 
-      // Pupil
+      // Outer limbal ring + detailed iris
+      ctx.fillStyle = '#1b110c';
+      ctx.beginPath();
+      ctx.arc(ex, 256, 6.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#4a2e1f';
+      ctx.beginPath();
+      ctx.arc(ex, 256, 5.0, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = '#09090b';
       ctx.beginPath();
-      ctx.arc(ex, 256, 2.8, 0, Math.PI * 2);
+      ctx.arc(ex, 256, 2.7, 0, Math.PI * 2);
       ctx.fill();
 
-      // Catchlight glint
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(ex - 1.8, 254.2, 1.4, 0, Math.PI * 2);
+      ctx.arc(ex - 1.9, 254.1, 1.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(ex + 2.0, 257.6, 0.7, 0, Math.PI * 2);
       ctx.fill();
 
-      // Upper eyelid lash crease
       ctx.strokeStyle = '#1a110d';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.ellipse(ex, 255.5, 13, 6.8, 0, Math.PI + 0.25, Math.PI * 2 - 0.25);
+      ctx.ellipse(ex, 255.5, 13, 6.8, 0, Math.PI + 0.22, Math.PI * 2 - 0.22);
       ctx.stroke();
     }
 
-    // Subtle nose base shadow & philtrum
-    ctx.fillStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.34)`;
+    // Subtle nose base shadow & nostril dimples
+    ctx.fillStyle = `rgba(${Math.round(shadowTone.r * 255)},${Math.round(shadowTone.g * 255)},${Math.round(shadowTone.b * 255)},0.36)`;
     ctx.beginPath();
-    ctx.ellipse(256, 297, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 297, 11.5, 5.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Realistic lips
-    const upperLip = base.clone().lerp(new THREE.Color('#9e4742'), 0.48);
-    const lowerLip = base.clone().lerp(new THREE.Color('#c26860'), 0.42);
+    // Realistic contoured lips with soft chin shadow underneath
+    const upperLip = base.clone().lerp(new THREE.Color('#96423d'), 0.5);
+    const lowerLip = base.clone().lerp(new THREE.Color('#c76b63'), 0.44);
     ctx.fillStyle = `#${upperLip.getHexString()}`;
     ctx.beginPath();
     ctx.moveTo(239, 323);
@@ -441,7 +1043,7 @@ function createFaceSkinTexture(
     ctx.ellipse(256, 326.5, 14, 4.5, 0, 0, Math.PI);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(55, 22, 18, 0.45)';
+    ctx.strokeStyle = 'rgba(55, 22, 18, 0.48)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(240, 323);
@@ -456,53 +1058,125 @@ function createFaceSkinTexture(
 
 function createLimbSkinTexture(skinHex: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 256;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const base = new THREE.Color(skinHex);
-    const tanned = base.clone().lerp(new THREE.Color('#c25d3f'), 0.22);
-    const deep = base.clone().lerp(new THREE.Color('#7c3f2a'), 0.18);
-    const grad = ctx.createLinearGradient(0, 0, 128, 128);
-    grad.addColorStop(0, `#${tanned.getHexString()}`);
-    grad.addColorStop(0.5, `#${base.getHexString()}`);
+    const sunlit = base.clone().lerp(new THREE.Color('#ffd9c2'), 0.14);
+    const tanned = base.clone().lerp(new THREE.Color('#c25d3f'), 0.24);
+    const deep = base.clone().lerp(new THREE.Color('#703522'), 0.22);
+    const grad = ctx.createLinearGradient(0, 0, 256, 256);
+    grad.addColorStop(0, `#${sunlit.getHexString()}`);
+    grad.addColorStop(0.35, `#${tanned.getHexString()}`);
+    grad.addColorStop(0.7, `#${base.getHexString()}`);
     grad.addColorStop(1, `#${deep.getHexString()}`);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Subtle organic dermal warmth & tendon/muscle contour tone variation
+    const musGrad = ctx.createRadialGradient(128, 96, 12, 128, 96, 118);
+    musGrad.addColorStop(0, 'rgba(255, 226, 204, 0.14)');
+    musGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = musGrad;
+    ctx.fillRect(0, 0, 256, 256);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function createClothWeaveTexture(clothHex: string, isDenim = false): THREE.CanvasTexture {
+function createClothWeaveTexture(
+  clothHex: string,
+  isDenim = false,
+  stripeHex?: string
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 256;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const base = new THREE.Color(clothHex);
-    const light = base.clone().lerp(new THREE.Color('#ffffff'), isDenim ? 0.14 : 0.08);
-    const dark = base.clone().lerp(new THREE.Color('#000000'), isDenim ? 0.22 : 0.16);
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    const light = base.clone().lerp(new THREE.Color('#ffffff'), isDenim ? 0.14 : 0.1);
+    const dark = base.clone().lerp(new THREE.Color('#000000'), isDenim ? 0.28 : 0.22);
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0, `#${light.getHexString()}`);
     grad.addColorStop(0.55, `#${base.getHexString()}`);
     grad.addColorStop(1, `#${dark.getHexString()}`);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(0, 0, 256, 256);
 
-    // Subtle fabric weave lines for realistic cloth texture
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
-    for (let y = 0; y < 128; y += 4) {
-      ctx.fillRect(0, y, 128, 1);
+    // Technical weave & diagonal garment crease shadows
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.036)';
+    for (let y = 0; y < 256; y += 3) ctx.fillRect(0, y, 256, 1);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.048)';
+    for (let x = 0; x < 256; x += 3) ctx.fillRect(x, 0, 1, 256);
+
+    for (const fy of [76, 134, 188]) {
+      const fGrad = ctx.createLinearGradient(0, fy - 6, 0, fy + 6);
+      fGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      fGrad.addColorStop(0.5, 'rgba(6, 8, 14, 0.18)');
+      fGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = fGrad;
+      ctx.fillRect(0, fy - 6, 256, 12);
     }
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.045)';
-    for (let x = 0; x < 128; x += 4) {
-      ctx.fillRect(x, 0, 1, 128);
+
+    // Vertical athletic side stripes (visible on outer thigh panels)
+    if (stripeHex) {
+      ctx.fillStyle = stripeHex;
+      ctx.fillRect(54, 0, 8, 240);
+      ctx.fillRect(66, 0, 5, 240);
+      ctx.fillRect(184, 0, 5, 240);
+      ctx.fillRect(193, 0, 8, 240);
     }
+
+    // Stitched hem band near bottom edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, 238);
+    ctx.lineTo(256, 238);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+function createAthleticSneakerTexture(baseHex: string, accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Ballistic breathable shoe mesh micro-grid
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    for (let y = 6; y < 250; y += 6) {
+      for (let x = 6; x < 250; x += 6) ctx.fillRect(x, y, 2, 2);
+    }
+    // Bold TPU welded racing stripes & heel cup overlay
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.moveTo(16, 170);
+    ctx.lineTo(132, 92);
+    ctx.lineTo(164, 92);
+    ctx.lineTo(64, 170);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(10, 14, 23, 0.6)';
+    ctx.fillRect(0, 198, 256, 58);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   return tex;
 }
 
@@ -513,7 +1187,6 @@ function createCapLogoTexture(accentHex: string): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, 128, 96);
-    // Clean minimalist BMX handlebar/wing crest in white
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 6;
     ctx.lineCap = 'round';
@@ -550,55 +1223,64 @@ function createSpiderWebTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 256, 256);
+    const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 165);
     grad.addColorStop(0, '#dc2626');
-    grad.addColorStop(0.6, '#b91c1c');
-    grad.addColorStop(1, '#1d4ed8');
+    grad.addColorStop(0.65, '#991b1b');
+    grad.addColorStop(1, '#111827');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
 
-    const cx = 128;
-    const cy = 128;
-    ctx.strokeStyle = '#090d16';
-    ctx.lineWidth = 4;
-
-    // Radial web spokes
-    const spokes = 12;
-    for (let i = 0; i < spokes; i++) {
-      const a = (i / spokes) * Math.PI * 2;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(a) * 180, cy + Math.sin(a) * 180);
+      ctx.moveTo(128, 128);
+      ctx.lineTo(128 + Math.cos(a) * 180, 128 + Math.sin(a) * 180);
       ctx.stroke();
     }
-
-    // Concentric scalloped web rings
-    for (const r of [28, 56, 86, 118, 150]) {
+    for (const r of [24, 48, 76, 108, 142]) {
       ctx.beginPath();
-      for (let i = 0; i <= spokes; i++) {
-        const a0 = (i / spokes) * Math.PI * 2;
-        const aMid = ((i + 0.5) / spokes) * Math.PI * 2;
-        const x0 = cx + Math.cos(a0) * r;
-        const y0 = cy + Math.sin(a0) * r;
-        if (i === 0) {
-          ctx.moveTo(x0, y0);
-        } else {
-          const aPrev = ((i - 0.5) / spokes) * Math.PI * 2;
-          const cpx = cx + Math.cos(aPrev) * (r * 0.84);
-          const cpy = cy + Math.sin(aPrev) * (r * 0.84);
-          ctx.quadraticCurveTo(cpx, cpy, x0, y0);
-        }
-        void aMid;
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const px = 128 + Math.cos(a) * r;
+        const py = 128 + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.quadraticCurveTo(128 + Math.cos(a - Math.PI / 12) * (r * 0.88), 128 + Math.sin(a - Math.PI / 12) * (r * 0.88), px, py);
       }
       ctx.stroke();
     }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 
-    // Minimalist geometric spider silhouette at hub
-    ctx.fillStyle = '#05070c';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 5, 11, 15, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx, cy - 12, 7, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
+function createSpiderSuitLimbTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#1d4ed8');
+    grad.addColorStop(0.55, '#1e3a8a');
+    grad.addColorStop(1, '#1e40af');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Subtle muscle shadow & tactical honeycomb fabric texture
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.lineWidth = 1;
+    for (let y = 0; y < 256; y += 12) {
+      for (let x = 0; x < 256; x += 12) ctx.strokeRect(x, y, 8, 8);
+    }
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(108, 0, 40, 256);
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(108, -4, 40, 264);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -612,70 +1294,77 @@ function createSpiderMaskFaceTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(256, 250, 20, 256, 256, 290);
+    const grad = ctx.createRadialGradient(256, 250, 24, 256, 256, 280);
     grad.addColorStop(0, '#ef4444');
-    grad.addColorStop(0.55, '#dc2626');
+    grad.addColorStop(0.58, '#dc2626');
     grad.addColorStop(1, '#7f1d1d');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 512);
 
-    const cx = 256;
-    const cy = 282;
+    // True equirectangular spherical projection centered on nose bridge (lon=0, lat=-0.06)
+    // eliminates pole pinching when wrapped around cranium SphereGeometry!
+    const projectSphere = (dirX: number, dirY: number, dirZ: number): [number, number] => {
+      const len = Math.hypot(dirX, dirY, dirZ) || 1;
+      const nx = dirX / len;
+      const ny = Math.max(-0.999, Math.min(0.999, dirY / len));
+      const nz = dirZ / len;
+      const lon = Math.atan2(nx, nz); // [-PI, PI], front nose is lon=0 -> u=0.5 -> x=256
+      const lat = Math.asin(ny); // [-PI/2, PI/2], top is +PI/2 -> y=0
+      const u = 0.5 + lon / (Math.PI * 2);
+      const v = 0.5 - lat / Math.PI;
+      return [u * 512, v * 512];
+    };
+
     ctx.strokeStyle = '#09090b';
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
 
-    const spokes = 14;
+    const spokes = 12;
     for (let i = 0; i < spokes; i++) {
-      const a = (i / spokes) * Math.PI * 2;
+      const ang = (i / spokes) * Math.PI * 2;
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(a) * 380, cy + Math.sin(a) * 380);
-      ctx.stroke();
-    }
-
-    for (const r of [36, 76, 122, 174, 232, 294]) {
-      ctx.beginPath();
-      for (let i = 0; i <= spokes; i++) {
-        const a0 = (i / spokes) * Math.PI * 2;
-        const x0 = cx + Math.cos(a0) * r;
-        const y0 = cy + Math.sin(a0) * r;
-        if (i === 0) {
-          ctx.moveTo(x0, y0);
+      let started = false;
+      let prevX = 0;
+      for (let step = 0; step <= 26; step++) {
+        const theta = (step / 26) * Math.PI * 0.92;
+        const dx = Math.sin(theta) * Math.cos(ang);
+        const dy = Math.sin(theta) * Math.sin(ang);
+        const dz = Math.cos(theta);
+        const [px, py] = projectSphere(dx, dy, dz);
+        if (!started || Math.abs(px - prevX) > 220) {
+          ctx.moveTo(px, py);
+          started = true;
         } else {
-          const aPrev = ((i - 0.5) / spokes) * Math.PI * 2;
-          const cpx = cx + Math.cos(aPrev) * (r * 0.88);
-          const cpy = cy + Math.sin(aPrev) * (r * 0.88);
-          ctx.quadraticCurveTo(cpx, cpy, x0, y0);
+          ctx.lineTo(px, py);
         }
+        prevX = px;
       }
       ctx.stroke();
     }
 
-    // Iconic angled white Spider-Man lenses with bold black outlines
-    for (const side of [-1, 1] as const) {
-      ctx.save();
-      ctx.translate(256 + side * 38, 252);
-      ctx.rotate(side * -0.28);
-      ctx.fillStyle = '#09090b';
+    for (const ringDeg of [16, 32, 50, 70, 92, 116, 142]) {
+      const theta = (ringDeg * Math.PI) / 180;
       ctx.beginPath();
-      ctx.moveTo(-26 * side, 12);
-      ctx.quadraticCurveTo(2 * side, -24, 30 * side, -16);
-      ctx.quadraticCurveTo(22 * side, 20, -26 * side, 12);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.moveTo(-18 * side, 8);
-      ctx.quadraticCurveTo(2 * side, -16, 22 * side, -10);
-      ctx.quadraticCurveTo(16 * side, 13, -18 * side, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      let prevX = 0;
+      for (let s = 0; s <= 48; s++) {
+        const ang = (s / 48) * Math.PI * 2;
+        const sag = Math.abs(Math.sin(ang * (spokes * 0.5))) * 0.05;
+        const rt = Math.min(Math.PI - 0.12, theta - sag);
+        const [px, py] = projectSphere(
+          Math.sin(rt) * Math.cos(ang),
+          Math.sin(rt) * Math.sin(ang),
+          Math.cos(rt)
+        );
+        if (s === 0 || Math.abs(px - prevX) > 220) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+        prevX = px;
+      }
+      ctx.stroke();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
 }
@@ -748,7 +1437,6 @@ function createThemedFaceTexture(
     ctx.fill();
 
     if (theme === 'vaquero') {
-      // Rugged cowboy stubble + bold western mustache
       ctx.fillStyle = 'rgba(28, 16, 10, 0.2)';
       ctx.beginPath();
       ctx.ellipse(256, 366, 74, 48, 0, 0, Math.PI);
@@ -764,7 +1452,6 @@ function createThemedFaceTexture(
       ctx.fill();
     }
 
-    // Expressive brows (extra intense angry V-brows for Hulk)
     ctx.strokeStyle = hairHex;
     ctx.lineCap = 'round';
     ctx.lineWidth = theme === 'hulk' ? 9.5 : 6.5;
@@ -778,7 +1465,6 @@ function createThemedFaceTexture(
     ctx.quadraticCurveTo(285, theme === 'hulk' ? 236 : 232, 300, theme === 'hulk' ? 232 : 240);
     ctx.stroke();
 
-    // Eyes
     const irisHex = theme === 'superman' ? '#1d4ed8' : theme === 'hulk' ? '#15803d' : '#2d1c14';
     for (const ex of [227, 285]) {
       ctx.fillStyle = '#f8f5f2';
@@ -802,7 +1488,6 @@ function createThemedFaceTexture(
       ctx.fill();
     }
 
-    // Mouth / gritted roar for Hulk vs composed lips
     if (theme === 'hulk') {
       ctx.fillStyle = '#1f2937';
       ctx.beginPath();
@@ -839,90 +1524,6 @@ function createThemedFaceTexture(
   return tex;
 }
 
-function createChestEmblemTexture(
-  theme: 'spiderman' | 'superman' | 'policia'
-): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 192;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 256, 192);
-    if (theme === 'spiderman') {
-      // Bold black chest spider icon
-      ctx.fillStyle = '#09090b';
-      ctx.strokeStyle = '#09090b';
-      ctx.lineCap = 'round';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.ellipse(128, 108, 18, 28, 0, 0, Math.PI * 2);
-      ctx.ellipse(128, 70, 11, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-      for (const side of [-1, 1]) {
-        const legs = [
-          [16, -24, 52, -56, 62, -78],
-          [18, -10, 62, -26, 76, -42],
-          [18, 8, 60, 28, 72, 54],
-          [14, 24, 46, 56, 54, 82],
-        ];
-        for (const [x1, y1, x2, y2, x3, y3] of legs) {
-          ctx.beginPath();
-          ctx.moveTo(128 + side * x1, 96 + y1);
-          ctx.lineTo(128 + side * x2, 96 + y2);
-          ctx.lineTo(128 + side * x3, 96 + y3);
-          ctx.stroke();
-        }
-      }
-    } else if (theme === 'superman') {
-      // Classic pentagonal hero crest in crimson & gold
-      ctx.beginPath();
-      ctx.moveTo(56, 44);
-      ctx.lineTo(200, 44);
-      ctx.lineTo(232, 84);
-      ctx.lineTo(128, 168);
-      ctx.lineTo(24, 84);
-      ctx.closePath();
-      ctx.fillStyle = '#facc15';
-      ctx.fill();
-      ctx.lineWidth = 11;
-      ctx.strokeStyle = '#dc2626';
-      ctx.stroke();
-
-      ctx.fillStyle = '#dc2626';
-      ctx.font = '900 94px Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('S', 128, 98);
-    } else {
-      // Police gold shield badge
-      ctx.beginPath();
-      ctx.moveTo(128, 28);
-      ctx.quadraticCurveTo(182, 42, 198, 76);
-      ctx.quadraticCurveTo(188, 148, 128, 170);
-      ctx.quadraticCurveTo(68, 148, 58, 76);
-      ctx.quadraticCurveTo(74, 42, 128, 28);
-      ctx.closePath();
-      ctx.fillStyle = '#facc15';
-      ctx.fill();
-      ctx.lineWidth = 7;
-      ctx.strokeStyle = '#78350f';
-      ctx.stroke();
-
-      ctx.fillStyle = '#1e3a8a';
-      ctx.font = '900 26px "Inter", Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('POLICÍA', 128, 96);
-      ctx.fillStyle = '#78350f';
-      ctx.font = '900 32px Arial, sans-serif';
-      ctx.fillText('★', 128, 134);
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
 function createVaqueroPlaidTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -940,45 +1541,6 @@ function createVaqueroPlaidTexture(): THREE.CanvasTexture {
     for (let i = 16; i < 128; i += 32) {
       ctx.fillRect(i, 0, 6, 128);
       ctx.fillRect(0, i, 128, 6);
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createHulkChestTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#5ea33a');
-    grad.addColorStop(0.55, '#4d8b31');
-    grad.addColorStop(1, '#366522');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
-
-    // Sculpted pectoral & six-pack gamma shading
-    ctx.strokeStyle = 'rgba(22, 54, 15, 0.42)';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(42, 92);
-    ctx.quadraticCurveTo(85, 118, 128, 96);
-    ctx.quadraticCurveTo(171, 118, 214, 92);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(128, 72);
-    ctx.lineTo(128, 220);
-    ctx.stroke();
-
-    for (const ay of [136, 168, 200]) {
-      ctx.beginPath();
-      ctx.moveTo(90, ay);
-      ctx.lineTo(166, ay);
-      ctx.stroke();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -1295,10 +1857,15 @@ export function createBicycleRig(
       })
     : null;
 
+  const sharedTextures = getSharedRiderTextures();
+  const { clothNormalMap, skinNormalMap, leatherNormalMap, carbonNormalMap } = sharedTextures;
+
   const carbonMat = new THREE.MeshStandardMaterial({
     color: isProGold ? 0x0f172a : isProNeon ? 0x050814 : 0x1e293b,
+    normalMap: carbonNormalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
     metalness: 0.35,
-    roughness: 0.52,
+    roughness: 0.48,
   });
   const stanchionMat = new THREE.MeshStandardMaterial({
     color: isProNeon ? 0x22d3ee : isProGold ? 0xfde047 : isProSpiderman ? 0x2563eb : 0xfbbf24,
@@ -1314,9 +1881,7 @@ export function createBicycleRig(
     metalness: 0.88,
     roughness: 0.18,
   });
-  const tireRubberTex = createTireRubberTexture();
-  const clothNormalMap = createClothNormalMap();
-  createdTextures.push(tireRubberTex, clothNormalMap);
+  const tireRubberTex = sharedTextures.tireRubberTex;
 
   const tireMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -1324,8 +1889,7 @@ export function createBicycleRig(
     metalness: 0.04,
     roughness: 0.88,
   });
-  const rotorTex = createRotorTexture();
-  createdTextures.push(rotorTex);
+  const rotorTex = sharedTextures.rotorTex;
   const rotorMat = new THREE.MeshStandardMaterial({
     map: rotorTex,
     color: 0xe2e8f0,
@@ -1365,22 +1929,23 @@ export function createBicycleRig(
       ? '#f59e0b'
       : rider.helmetColor;
 
-  const jerseyClothTex =
-    chestSkin === 'spiderman'
-      ? createSpiderWebTexture()
-      : chestSkin === 'hulk'
-      ? createHulkChestTexture()
-      : chestSkin === 'vaquero'
-      ? createVaqueroPlaidTexture()
-      : createTorsoJerseyTexture(effectiveChestJerseyColor, effectiveChestAccentColor, chestSkin);
+  const jerseyClothTex = createTorsoJerseyTexture(
+    effectiveChestJerseyColor,
+    effectiveChestAccentColor,
+    chestSkin
+  );
   const sleeveClothTex =
     chestSkin === 'spiderman'
-      ? createSpiderWebTexture()
+      ? createSpiderSuitLimbTexture()
       : chestSkin === 'hulk'
-      ? createHulkChestTexture()
+      ? createLimbSkinTexture('#4d8b31')
       : chestSkin === 'vaquero'
       ? createVaqueroPlaidTexture()
-      : createClothWeaveTexture(effectiveChestJerseyColor, false);
+      : createClothWeaveTexture(
+          effectiveChestJerseyColor,
+          false,
+          chestSkin ? undefined : effectiveChestAccentColor
+        );
 
   const effectiveShortsColor =
     legsSkin === 'spiderman'
@@ -1394,7 +1959,25 @@ export function createBicycleRig(
       : legsSkin === 'vaquero'
       ? '#1e3a8a'
       : rider.shortsColor;
-  const shortsClothTex = createClothWeaveTexture(effectiveShortsColor, true);
+  const shortsClothTex = createClothWeaveTexture(
+    effectiveShortsColor,
+    true,
+    legsSkin ? undefined : effectiveChestAccentColor
+  );
+
+  const sneakerUpperTex =
+    shoesSkin === 'hulk'
+      ? createLimbSkinTexture('#4d8b31')
+      : createAthleticSneakerTexture(
+          shoesSkin === 'spiderman' || shoesSkin === 'superman'
+            ? '#b91c1c'
+            : shoesSkin === 'policia'
+            ? '#0f172a'
+            : shoesSkin === 'vaquero'
+            ? '#7c2d12'
+            : '#161b26',
+          shoesSkin ? '#e2e8f0' : effectiveChestAccentColor
+        );
 
   const headSkinColor =
     headSkin === 'hulk'
@@ -1433,6 +2016,7 @@ export function createBicycleRig(
     jerseyClothTex,
     sleeveClothTex,
     shortsClothTex,
+    sneakerUpperTex,
     headSkinTex,
     armSkinTex,
     legSkinTex,
@@ -1442,72 +2026,100 @@ export function createBicycleRig(
 
   const torsoJerseyMat = new THREE.MeshPhysicalMaterial({
     map: jerseyClothTex,
-    normalMap: clothNormalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalMap: chestSkin === 'hulk' ? skinNormalMap : clothNormalMap,
+    normalScale: new THREE.Vector2(chestSkin === 'hulk' ? 0.35 : 0.62, chestSkin === 'hulk' ? 0.35 : 0.62),
     color: 0xffffff,
     metalness: chestSkin === 'spiderman' || chestSkin === 'superman' ? 0.1 : 0.02,
-    roughness: chestSkin === 'hulk' ? 0.56 : 0.78,
-    sheen: chestSkin === 'hulk' ? 0 : 0.35,
-    sheenRoughness: 0.7,
+    roughness: chestSkin === 'hulk' ? 0.52 : 0.78,
+    sheen: chestSkin === 'hulk' ? 0 : 0.42,
+    sheenRoughness: 0.68,
     sheenColor: new THREE.Color('#fef3c7'),
   });
+  applyUrpCharacterShader(torsoJerseyMat, chestSkin === 'hulk' ? 'skin' : 'cloth');
+
   const jerseyMat = new THREE.MeshPhysicalMaterial({
     map: sleeveClothTex,
-    normalMap: clothNormalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalMap: chestSkin === 'hulk' ? skinNormalMap : clothNormalMap,
+    normalScale: new THREE.Vector2(chestSkin === 'hulk' ? 0.35 : 0.62, chestSkin === 'hulk' ? 0.35 : 0.62),
     color: 0xffffff,
     metalness: chestSkin === 'spiderman' || chestSkin === 'superman' ? 0.1 : 0.02,
-    roughness: chestSkin === 'hulk' ? 0.56 : 0.78,
-    sheen: chestSkin === 'hulk' ? 0 : 0.35,
-    sheenRoughness: 0.7,
+    roughness: chestSkin === 'hulk' ? 0.52 : 0.78,
+    sheen: chestSkin === 'hulk' ? 0 : 0.42,
+    sheenRoughness: 0.68,
     sheenColor: new THREE.Color('#fef3c7'),
   });
+  applyUrpCharacterShader(jerseyMat, chestSkin === 'hulk' ? 'skin' : 'cloth');
+
   const jerseyAccentMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(effectiveChestAccentColor),
+    normalMap: clothNormalMap,
+    normalScale: new THREE.Vector2(0.35, 0.35),
     metalness: 0.14,
     roughness: 0.52,
   });
   const shortsMat = new THREE.MeshPhysicalMaterial({
     map: shortsClothTex,
     normalMap: clothNormalMap,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    normalScale: new THREE.Vector2(0.65, 0.65),
     color: 0xffffff,
     metalness: 0.02,
-    roughness: 0.86,
-    sheen: 0.25,
-    sheenRoughness: 0.78,
+    roughness: 0.85,
+    sheen: 0.3,
+    sheenRoughness: 0.76,
     sheenColor: new THREE.Color('#cbd5e1'),
   });
+  applyUrpCharacterShader(shortsMat, 'cloth');
+
   const headSkinMat = new THREE.MeshStandardMaterial({
     map: headSkinTex,
+    normalMap: skinNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
     color: 0xffffff,
     metalness: 0.02,
-    roughness: 0.56,
+    roughness: 0.52,
   });
+  applyUrpCharacterShader(headSkinMat, 'skin');
+
   const armSkinMat = new THREE.MeshStandardMaterial({
     map: armSkinTex,
+    normalMap: skinNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
     color: 0xffffff,
     metalness: 0.02,
-    roughness: 0.56,
+    roughness: 0.52,
   });
+  applyUrpCharacterShader(armSkinMat, 'skin');
+
   const legSkinMat = new THREE.MeshStandardMaterial({
     map: legSkinTex,
+    normalMap: skinNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
     color: 0xffffff,
     metalness: 0.02,
-    roughness: 0.56,
+    roughness: 0.52,
   });
+  applyUrpCharacterShader(legSkinMat, 'skin');
+
   const footSkinMat = new THREE.MeshStandardMaterial({
     map: footSkinTex,
+    normalMap: skinNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
     color: 0xffffff,
     metalness: 0.02,
-    roughness: 0.58,
+    roughness: 0.54,
   });
+  applyUrpCharacterShader(footSkinMat, 'skin');
+
   const faceSkinMat = new THREE.MeshStandardMaterial({
     map: faceSkinTex,
+    normalMap: headSkin === 'spiderman' ? clothNormalMap : skinNormalMap,
+    normalScale: new THREE.Vector2(headSkin === 'spiderman' ? 0.45 : 0.22, headSkin === 'spiderman' ? 0.45 : 0.22),
     color: 0xffffff,
     metalness: headSkin === 'spiderman' ? 0.08 : 0.02,
-    roughness: headSkin === 'spiderman' ? 0.62 : 0.54,
+    roughness: headSkin === 'spiderman' ? 0.62 : 0.49,
   });
+  applyUrpCharacterShader(faceSkinMat, headSkin === 'spiderman' ? 'cloth' : 'skin');
+
   const hairMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(
       headSkin === 'hulk'
@@ -1518,13 +2130,19 @@ export function createBicycleRig(
         ? '#2b1810'
         : rider.hairColor || '#181414'
     ),
+    normalMap: clothNormalMap,
+    normalScale: new THREE.Vector2(0.32, 0.32),
     metalness: 0.04,
-    roughness: 0.86,
+    roughness: 0.84,
   });
-  const helmetMat = new THREE.MeshStandardMaterial({
+  const helmetMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(rider.helmetColor),
-    metalness: rider.helmetStyle === 'urban' ? 0.06 : 0.24,
+    normalMap: rider.helmetStyle === 'urban' ? clothNormalMap : carbonNormalMap,
+    normalScale: new THREE.Vector2(rider.helmetStyle === 'urban' ? 0.42 : 0.22, rider.helmetStyle === 'urban' ? 0.42 : 0.22),
+    metalness: rider.helmetStyle === 'urban' ? 0.06 : 0.28,
     roughness: rider.helmetStyle === 'urban' ? 0.78 : 0.24,
+    clearcoat: rider.helmetStyle === 'urban' ? 0.0 : 0.65,
+    clearcoatRoughness: 0.16,
   });
   const visorMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(rider.visorColor),
@@ -1532,18 +2150,12 @@ export function createBicycleRig(
     metalness: 0.78,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
-    color:
-      shoesSkin === 'spiderman' || shoesSkin === 'superman'
-        ? 0xdc2626
-        : shoesSkin === 'policia'
-        ? 0x090d14
-        : shoesSkin === 'hulk'
-        ? 0x4d8b31
-        : shoesSkin === 'vaquero'
-        ? 0x7c2d12
-        : 0x111827,
+    map: sneakerUpperTex,
+    color: 0xffffff,
+    normalMap: leatherNormalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
     metalness: shoesSkin === 'policia' ? 0.24 : 0.08,
-    roughness: shoesSkin === 'policia' ? 0.24 : shoesSkin === 'vaquero' ? 0.52 : 0.72,
+    roughness: shoesSkin === 'policia' ? 0.24 : shoesSkin === 'vaquero' ? 0.48 : 0.62,
   });
   const shoeSoleMat = new THREE.MeshStandardMaterial({
     color:
@@ -1555,9 +2167,9 @@ export function createBicycleRig(
         ? 0x366522
         : shoesSkin === 'vaquero'
         ? 0x3b1708
-        : 0xf8fafc,
-    metalness: 0.04,
-    roughness: 0.68,
+        : 0x1e293b,
+    metalness: 0.06,
+    roughness: 0.72,
   });
 
   // Raise axle by tireThickness so tire bottom touches y = 0 flush without sinking
@@ -2312,21 +2924,22 @@ export function createBicycleRig(
     const buckle = new THREE.Mesh(
       legsSkin === 'vaquero'
         ? new THREE.CylinderGeometry(0.03, 0.03, 0.015, 16)
-        : new THREE.BoxGeometry(0.044, 0.032, 0.016),
+        : new THREE.CylinderGeometry(0.024, 0.024, 0.014, 4),
       buckleMat
     );
-    if (legsSkin === 'vaquero') {
-      buckle.rotation.x = Math.PI / 2 - 0.32;
-    } else {
-      buckle.rotation.x = -0.32;
+    buckle.rotation.x = Math.PI / 2 - 0.32;
+    if (legsSkin !== 'vaquero') {
+      buckle.rotation.y = Math.PI / 4;
+      buckle.scale.set(1.2, 1, 0.85);
     }
     buckle.position.set(0, 0.04, -0.125);
     riderTorso.add(buckle);
 
     if (legsSkin === 'policia') {
       for (const side of [-1, 1]) {
-        const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.045, 0.055), beltMat);
-        pouch.position.set(side * 0.148, 0.05, 0.01);
+        const pouch = new THREE.Mesh(new THREE.CapsuleGeometry(0.021, 0.024, 4, 8), beltMat);
+        pouch.scale.set(0.85, 1.0, 1.25);
+        pouch.position.set(side * 0.146, 0.052, 0.01);
         riderTorso.add(pouch);
       }
     }
@@ -2341,7 +2954,7 @@ export function createBicycleRig(
 
   const isHulkChest = chestSkin === 'hulk';
 
-  // Smooth anatomical Lathe torso (waist -> ribcage -> broad pecs/lats -> shoulder trap slope -> neck)
+  // Smooth anatomical curved-spine Lathe torso (waist -> ribcage -> broad pecs/lats -> shoulder trap slope -> neck)
   const torsoProfile = [
     new THREE.Vector2(0.095, 0.0),
     new THREE.Vector2(0.092, 0.075),
@@ -2352,10 +2965,17 @@ export function createBicycleRig(
     new THREE.Vector2(0.062, 0.436),
     new THREE.Vector2(0.048, 0.442),
   ];
-  const sculptedTorso = new THREE.Mesh(
-    new THREE.LatheGeometry(torsoProfile, 24),
-    torsoJerseyMat
-  );
+  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 26);
+  // Subtle athletic dorsal spinal curve matching natural forward riding arch
+  const tPos = torsoGeo.attributes.position;
+  for (let i = 0; i < tPos.count; i++) {
+    const ty = tPos.getY(i);
+    const tNorm = Math.max(0, Math.min(1, ty / 0.442));
+    const spinalArch = Math.sin(tNorm * Math.PI) * 0.022;
+    tPos.setZ(i, tPos.getZ(i) + spinalArch);
+  }
+  torsoGeo.computeVertexNormals();
+  const sculptedTorso = new THREE.Mesh(torsoGeo, torsoJerseyMat);
   sculptedTorso.scale.set(
     isHulkChest ? 1.48 : 1.22,
     isHulkChest ? 1.05 : 1,
@@ -2395,13 +3015,20 @@ export function createBicycleRig(
     if (!chestSkin) {
       const packShellMat = new THREE.MeshStandardMaterial({
         color: 0x161b26,
-        roughness: 0.72,
+        normalMap: clothNormalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.7,
         metalness: 0.12,
       });
       const packAccentMat = new THREE.MeshStandardMaterial({
         color: effectiveChestAccentColor,
-        roughness: 0.48,
+        roughness: 0.45,
         metalness: 0.25,
+      });
+      const hoseMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.3,
+        metalness: 0.12,
       });
 
       // Ergonomic sculpted backpack side-profile extruded with smooth bevels
@@ -2429,6 +3056,23 @@ export function createBicycleRig(
       const strapBar = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.016, 0.028), packAccentMat);
       strapBar.position.set(0, 0.255, 0.192);
       spineGroup.add(strapBar);
+
+      // Hydration bite-valve drink tube routed over right shoulder strap
+      spineGroup.add(
+        makeCurvedTube(
+          [
+            new THREE.Vector3(0.068, 0.378, 0.1),
+            new THREE.Vector3(0.105, 0.422, -0.01),
+            new THREE.Vector3(0.094, 0.32, -0.114),
+            new THREE.Vector3(0.065, 0.275, -0.118),
+          ],
+          0.0075,
+          hoseMat,
+          10,
+          6,
+          false
+        )
+      );
 
       // Sculpted shoulder straps curving from pack top over shoulders
       for (const side of [-1, 1] as const) {
@@ -2464,63 +3108,62 @@ export function createBicycleRig(
     }
   }
 
-  // Chest-specific hero/uniform 3D accessories & emblems
-  if (chestSkin === 'spiderman' || chestSkin === 'superman' || chestSkin === 'policia') {
-    const emblemTex = createChestEmblemTexture(chestSkin);
-    createdTextures.push(emblemTex);
-    const emblemMat = new THREE.MeshStandardMaterial({
-      map: emblemTex,
-      transparent: true,
-      roughness: 0.45,
-      metalness: chestSkin === 'policia' ? 0.55 : 0.1,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-    });
+  // Chest-specific hero/uniform 3D accessories (seamless sculpted drape, zero floating planes/boxes)
+  if (chestSkin === 'policia') {
+    const radioMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42 });
+    const lapelMic = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.022, 4, 8), radioMat);
+    lapelMic.position.set(0.092, 0.382, -0.056);
+    lapelMic.rotation.z = 0.22;
+    spineGroup.add(lapelMic);
 
-    if (chestSkin === 'policia') {
-      const tieMat = new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.55 });
-      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.24, 0.016), tieMat);
-      tie.position.set(0, 0.295, -0.105);
-      spineGroup.add(tie);
-
-      const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.052), emblemMat);
-      badge.rotation.y = Math.PI;
-      badge.position.set(-0.074, 0.35, -0.106);
-      spineGroup.add(badge);
-
-      const radioMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45 });
-      const radio = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, 0.028), radioMat);
-      radio.position.set(0.105, 0.38, -0.052);
-      spineGroup.add(radio);
-      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.06, 6), radioMat);
-      antenna.position.set(0.112, 0.425, -0.052);
-      spineGroup.add(antenna);
-    } else {
-      const crest = new THREE.Mesh(new THREE.PlaneGeometry(0.145, 0.11), emblemMat);
-      crest.rotation.order = 'YXZ';
-      crest.rotation.y = Math.PI;
-      crest.rotation.x = 0.08;
-      crest.position.set(0, 0.34, -0.113);
-      spineGroup.add(crest);
-    }
+    spineGroup.add(
+      makeCurvedTube(
+        [
+          new THREE.Vector3(0.092, 0.368, -0.052),
+          new THREE.Vector3(0.115, 0.28, -0.042),
+          new THREE.Vector3(0.12, 0.12, 0.004),
+        ],
+        0.0042,
+        radioMat,
+        8,
+        5,
+        false
+      )
+    );
   }
 
   if (chestSkin === 'superman') {
-    const capeMat = new THREE.MeshStandardMaterial({
+    // Subdivided billowing Kryptonian cape sculpted organically over trapezius & spine
+    const capeGeo = new THREE.PlaneGeometry(0.44, 0.68, 10, 12);
+    const cPos = capeGeo.attributes.position;
+    for (let i = 0; i < cPos.count; i++) {
+      const lx = cPos.getX(i);
+      const ly = cPos.getY(i);
+      // tDown: 0 at shoulder collar (ly = +0.34), 1 at fluttering bottom hem (ly = -0.34)
+      const tDown = Math.max(0, Math.min(1, (0.34 - ly) / 0.68));
+      const shoulderWidthScale = 0.62 + tDown * 0.66;
+      const archCurve = -Math.pow(lx / 0.22, 2) * (0.045 - tDown * 0.02);
+      const windWave =
+        Math.sin(tDown * Math.PI * 1.8) * 0.042 +
+        Math.sin(lx * 14 + tDown * 5) * 0.018 * tDown;
+      cPos.setX(i, lx * shoulderWidthScale);
+      cPos.setZ(i, archCurve + windWave + tDown * 0.15);
+    }
+    capeGeo.computeVertexNormals();
+
+    const capeMat = new THREE.MeshPhysicalMaterial({
       color: 0xdc2626,
+      normalMap: clothNormalMap,
+      normalScale: new THREE.Vector2(0.48, 0.48),
       roughness: 0.72,
-      metalness: 0.06,
+      metalness: 0.04,
+      sheen: 0.45,
+      sheenColor: new THREE.Color('#fca5a5'),
       side: THREE.DoubleSide,
     });
-    const capeShape = new THREE.Shape();
-    capeShape.moveTo(-0.15, 0);
-    capeShape.lineTo(0.15, 0);
-    capeShape.quadraticCurveTo(0.24, -0.34, 0.29, -0.62);
-    capeShape.quadraticCurveTo(0, -0.66, -0.29, -0.62);
-    capeShape.quadraticCurveTo(-0.24, -0.34, -0.15, 0);
-    const capeMesh = new THREE.Mesh(new THREE.ShapeGeometry(capeShape), capeMat);
-    capeMesh.position.set(0, 0.42, 0.075);
-    capeMesh.rotation.x = 0.38;
+    const capeMesh = new THREE.Mesh(capeGeo, capeMat);
+    capeMesh.position.set(0, 0.095, 0.102);
+    capeMesh.rotation.x = 0.16;
     capeMesh.castShadow = true;
     spineGroup.add(capeMesh);
 
@@ -2530,29 +3173,49 @@ export function createBicycleRig(
       roughness: 0.2,
     });
     for (const side of [-1, 1]) {
-      const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), claspMat);
-      clasp.position.set(side * 0.125, 0.415, 0.02);
+      const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.017, 10, 8), claspMat);
+      clasp.scale.set(1.1, 0.7, 0.7);
+      clasp.position.set(side * 0.118, 0.415, 0.028);
       spineGroup.add(clasp);
     }
   }
 
   if (chestSkin === 'vaquero') {
-    const leatherMat = new THREE.MeshStandardMaterial({
-      color: 0x78350f,
-      roughness: 0.68,
-      metalness: 0.08,
+    // Softly draped crimson neckerchief folded naturally around collar (zero cone pyramid!)
+    const bandanaMat = new THREE.MeshPhysicalMaterial({
+      color: 0xdc2626,
+      normalMap: clothNormalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.76,
     });
-    for (const side of [-1, 1]) {
-      const vestPanel = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.29, 0.165), leatherMat);
-      vestPanel.position.set(side * 0.085, 0.23, 0);
-      spineGroup.add(vestPanel);
-    }
-    const bandanaMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 });
-    const bandanaFront = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.082, 4), bandanaMat);
-    bandanaFront.rotation.z = Math.PI;
-    bandanaFront.rotation.y = Math.PI / 4;
-    bandanaFront.position.set(0, 0.395, -0.075);
-    spineGroup.add(bandanaFront);
+    const neckWrap = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.015, 8, 20), bandanaMat);
+    neckWrap.rotation.x = Math.PI / 2 + 0.2;
+    neckWrap.scale.set(1.08, 0.94, 1);
+    neckWrap.position.set(0, 0.432, -0.012);
+    spineGroup.add(neckWrap);
+
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), bandanaMat);
+    knot.position.set(0, 0.408, -0.072);
+    spineGroup.add(knot);
+
+    const scarfShape = new THREE.Shape();
+    scarfShape.moveTo(-0.026, 0);
+    scarfShape.lineTo(0.026, 0);
+    scarfShape.quadraticCurveTo(0.02, -0.048, 0, -0.072);
+    scarfShape.quadraticCurveTo(-0.02, -0.048, -0.026, 0);
+    const scarfDrop = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(scarfShape, {
+        depth: 0.008,
+        bevelEnabled: true,
+        bevelThickness: 0.003,
+        bevelSize: 0.002,
+        bevelSegments: 2,
+      }),
+      bandanaMat
+    );
+    scarfDrop.position.set(0, 0.406, -0.084);
+    scarfDrop.rotation.x = -0.18;
+    spineGroup.add(scarfDrop);
   }
 
   // Realistic Neck + Proportioned Sculpted Head (Eyes, Eyebrows, 3D Nose, Lips, Ears, Hair & Pro Helmet/Goggles)
@@ -2596,21 +3259,47 @@ export function createBicycleRig(
   headGroup.add(cranium);
 
   if (headSkin === 'spiderman') {
-    // Raised 3D spider-lenses over mask for sharp side-angle silhouette
-    const eyeRimMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.5 });
-    const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, toneMapped: false });
-    for (const side of [-1, 1] as const) {
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.021, 0.008), eyeRimMat);
-      rim.position.set(side * 0.032, 0.01, -0.078);
-      rim.rotation.z = side * 0.3;
-      rim.rotation.y = -side * 0.28;
-      headGroup.add(rim);
+    // Sculpted almond teardrop Spider-Man lenses projected flush around front ellipsoid contour
+    const eyeRimMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.45 });
+    const eyeGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf8fafc,
+      emissive: 0xe2e8f0,
+      emissiveIntensity: 0.18,
+      roughness: 0.14,
+      metalness: 0.15,
+      clearcoat: 0.95,
+    });
 
-      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.013, 0.009), eyeWhiteMat);
-      lens.position.set(side * 0.032, 0.01, -0.08);
-      lens.rotation.z = side * 0.3;
-      lens.rotation.y = -side * 0.28;
-      headGroup.add(lens);
+    const makeContouredEye = (side: -1 | 1, scale: number, radiusOffset: number) => {
+      const s = new THREE.Shape();
+      s.moveTo(-0.021 * side * scale, -0.008 * scale);
+      s.quadraticCurveTo(0.003 * side * scale, 0.017 * scale, 0.024 * side * scale, 0.014 * scale);
+      s.quadraticCurveTo(0.018 * side * scale, -0.015 * scale, -0.021 * side * scale, -0.008 * scale);
+      const geo = new THREE.ExtrudeGeometry(s, {
+        depth: 0.004,
+        bevelEnabled: true,
+        bevelThickness: 0.0015,
+        bevelSize: 0.0015,
+        bevelSegments: 2,
+      });
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i) + side * 0.031;
+        const vy = pos.getY(i) + 0.008;
+        const vz = pos.getZ(i);
+        // Project smoothly onto cranium ellipsoid surface (rx=0.084, ry=0.094, rz=0.076)
+        const nx = vx / 0.084;
+        const ny = vy / 0.094;
+        const baseZ = -Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny)) * 0.076;
+        pos.setXYZ(i, vx, vy, baseZ - radiusOffset - vz * 0.5);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    for (const side of [-1, 1] as const) {
+      headGroup.add(new THREE.Mesh(makeContouredEye(side, 1.0, 0.0015), eyeRimMat));
+      headGroup.add(new THREE.Mesh(makeContouredEye(side, 0.72, 0.0032), eyeGlassMat));
     }
   } else {
     // Sculpted jawline & chin blend
@@ -2657,52 +3346,65 @@ export function createBicycleRig(
   }
 
   if (headSkin === 'spiderman') {
-    // Full-head mask already rendered above
+    // Full-head mask already contoured above
   } else if (headSkin === 'superman') {
-    // Full swept dark hero hair + iconic S-curl lock across forehead
+    // Swept hero dark hair crown + sculpted CatmullRom forelock S-curl
     const topHair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.094, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.SphereGeometry(0.094, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
       hairMat
     );
-    topHair.position.set(0, 0.022, 0.004);
-    topHair.scale.set(0.99, 1.02, 0.96);
+    topHair.position.set(0, 0.02, 0.004);
+    topHair.scale.set(0.99, 1.04, 0.97);
     headGroup.add(topHair);
 
-    const sCurl = new THREE.Mesh(
-      new THREE.TorusGeometry(0.016, 0.0055, 6, 14, Math.PI * 1.25),
-      hairMat
+    headGroup.add(
+      makeCurvedTube(
+        [
+          new THREE.Vector3(-0.018, 0.068, -0.062),
+          new THREE.Vector3(0.005, 0.048, -0.085),
+          new THREE.Vector3(0.014, 0.032, -0.082),
+          new THREE.Vector3(0.001, 0.038, -0.076),
+        ],
+        0.0065,
+        hairMat,
+        12,
+        7,
+        false
+      )
     );
-    sCurl.position.set(0.008, 0.046, -0.083);
-    sCurl.rotation.z = -0.7;
-    headGroup.add(sCurl);
   } else if (headSkin === 'hulk') {
-    // Thick fierce green brow ridge + spiky jet-black Hulk hair tufts
-    const browRidge = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.018, 0.026), headSkinMat);
-    browRidge.position.set(0, 0.026, -0.084);
-    headGroup.add(browRidge);
+    // Smooth sculpted supraorbital brow ridge + organic wavy wild black hair crown (zero cones!)
+    const browCurve = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.094, 6, 10), headSkinMat);
+    browCurve.rotation.z = Math.PI / 2;
+    browCurve.position.set(0, 0.026, -0.08);
+    browCurve.scale.set(1, 0.85, 0.9);
+    headGroup.add(browCurve);
 
-    const spikeOffsets: [number, number, number, number][] = [
-      [0, 0.112, -0.015, 0.2],
-      [-0.042, 0.105, -0.01, 0.3],
-      [0.042, 0.105, -0.01, -0.3],
-      [-0.065, 0.086, 0.012, 0.45],
-      [0.065, 0.086, 0.012, -0.45],
-      [0, 0.102, 0.032, 0],
-    ];
-    for (const [sx, sy, sz, rz] of spikeOffsets) {
-      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.068, 6), hairMat);
-      tuft.position.set(sx, sy, sz);
-      tuft.rotation.z = rz;
-      tuft.rotation.x = -0.15;
-      headGroup.add(tuft);
+    const hulkHairGeo = new THREE.SphereGeometry(0.104, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    const hPos = hulkHairGeo.attributes.position;
+    for (let i = 0; i < hPos.count; i++) {
+      const hx = hPos.getX(i);
+      const hy = hPos.getY(i);
+      const hz = hPos.getZ(i);
+      const ang = Math.atan2(hz, hx);
+      const wave =
+        Math.sin(ang * 5.0 + hy * 22.0) * 0.014 +
+        Math.cos(ang * 3.0 - hy * 14.0) * 0.01;
+      hPos.setXYZ(i, hx * (1 + wave * 2.1), hy * (1.06 + wave * 1.4), hz * (1 + wave * 2.1));
     }
+    hulkHairGeo.computeVertexNormals();
+    const hulkHair = new THREE.Mesh(hulkHairGeo, hairMat);
+    hulkHair.position.set(0, 0.02, 0.006);
+    hulkHair.scale.set(1.12, 1.05, 1.04);
+    hulkHair.castShadow = true;
+    headGroup.add(hulkHair);
   } else if (headSkin === 'policia') {
-    // Official Navy 8-Point Police Cap + Glossy Black Visor + Gold Shield + Aviator Sunglasses
+    // Official Navy 8-Point Police Cap + Glossy Black Visor + Gold Shield + Curved Aviator Sunglasses
     const policeNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.62 });
     const patentBlackMat = new THREE.MeshStandardMaterial({
       color: 0x090d14,
-      roughness: 0.18,
-      metalness: 0.25,
+      roughness: 0.14,
+      metalness: 0.35,
     });
     const goldBrassMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
@@ -2752,18 +3454,27 @@ export function createBicycleRig(
     capBadge.position.set(0, 0.075, -0.104);
     headGroup.add(capBadge);
 
-    // Tactical aviator sunglasses
-    const bridgeBar = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.005, 0.008), goldBrassMat);
-    bridgeBar.position.set(0, 0.012, -0.088);
-    headGroup.add(bridgeBar);
-    for (const side of [-1, 1]) {
-      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.024, 0.01), patentBlackMat);
-      lens.position.set(side * 0.03, 0.004, -0.088);
-      headGroup.add(lens);
-    }
+    // Sleek wrap-around aviator sunglasses (no BoxGeometry blocks!)
+    const aviatorFrame = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.091, 0.091, 0.028, 20, 1, true, Math.PI * 0.74, Math.PI * 0.52),
+      goldBrassMat
+    );
+    aviatorFrame.position.set(0, 0.01, -0.004);
+    headGroup.add(aviatorFrame);
+    const aviatorGlass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.092, 0.092, 0.024, 20, 1, true, Math.PI * 0.76, Math.PI * 0.48),
+      patentBlackMat
+    );
+    aviatorGlass.position.set(0, 0.009, -0.005);
+    headGroup.add(aviatorGlass);
   } else if (headSkin === 'vaquero') {
-    // Classic Cowboy Hat (Sombrero Texano) with curved wide brim, pinched crown & leather band
-    const hatSuedeMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+    // Classic Cowboy Hat (Sombrero Texano) with true vertex-sculpted curved Stetson felt brim
+    const hatSuedeMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      normalMap: clothNormalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: 0.85,
+    });
     const hatBandMat = new THREE.MeshStandardMaterial({ color: 0x291509, roughness: 0.55 });
     const brassMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
@@ -2778,7 +3489,7 @@ export function createBicycleRig(
       new THREE.Vector2(0.066, 0.112),
       new THREE.Vector2(0.0, 0.104),
     ];
-    const hatCrown = new THREE.Mesh(new THREE.LatheGeometry(hatProfile, 22), hatSuedeMat);
+    const hatCrown = new THREE.Mesh(new THREE.LatheGeometry(hatProfile, 24), hatSuedeMat);
     hatCrown.position.set(0, 0.034, 0.006);
     hatCrown.scale.set(0.96, 1, 1.1);
     hatCrown.castShadow = true;
@@ -2790,26 +3501,40 @@ export function createBicycleRig(
     hatBand.position.set(0, 0.044, 0.006);
     headGroup.add(hatBand);
 
-    const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.188, 0.194, 0.008, 28), hatSuedeMat);
-    hatBrim.scale.set(0.92, 1, 1.12);
-    hatBrim.position.set(0, 0.036, 0.004);
-    hatBrim.rotation.x = -0.06;
+    // Sculpted single-piece rolled Stetson brim (side edges curl up cleanly, zero boxes!)
+    const brimPts = [
+      new THREE.Vector2(0.09, 0.0),
+      new THREE.Vector2(0.135, -0.002),
+      new THREE.Vector2(0.185, 0.004),
+      new THREE.Vector2(0.194, 0.011),
+      new THREE.Vector2(0.185, 0.013),
+      new THREE.Vector2(0.09, 0.008),
+    ];
+    const brimGeo = new THREE.LatheGeometry(brimPts, 36);
+    const bPos = brimGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const bx = bPos.getX(i);
+      const by = bPos.getY(i);
+      const bz = bPos.getZ(i);
+      const rOuter = Math.max(0, (Math.hypot(bx, bz) - 0.09) / 0.105);
+      const sideCurl = Math.pow(Math.abs(bx) / 0.195, 1.7) * 0.048;
+      const frontDip = (bz < 0 ? -bz : bz * 0.5) * 0.045 * rOuter;
+      bPos.setY(i, by + sideCurl - frontDip);
+    }
+    brimGeo.computeVertexNormals();
+    const hatBrim = new THREE.Mesh(brimGeo, hatSuedeMat);
+    hatBrim.scale.set(0.94, 1, 1.12);
+    hatBrim.position.set(0, 0.034, 0.004);
+    hatBrim.rotation.x = -0.05;
     hatBrim.castShadow = true;
     headGroup.add(hatBrim);
 
-    // Side curled cowboy brim wings
-    for (const side of [-1, 1]) {
-      const brimCurl = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.009, 0.24), hatSuedeMat);
-      brimCurl.position.set(side * 0.162, 0.048, 0.004);
-      brimCurl.rotation.z = side * 0.38;
-      headGroup.add(brimCurl);
-    }
-
-    const hatBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.022), brassMat);
-    hatBuckle.position.set(-0.095, 0.045, -0.015);
+    const hatBuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 12), brassMat);
+    hatBuckle.rotation.z = Math.PI / 2;
+    hatBuckle.position.set(-0.094, 0.045, -0.012);
     headGroup.add(hatBuckle);
   } else if (rider.helmetStyle === 'urban') {
-    // Realistic 6-panel Street Flat-Brim Cap (Gorra Urbana like the reference capture!)
+    // Realistic 6-panel Street Flat-Brim Cap
     const capProfile = [
       new THREE.Vector2(0.095, -0.008),
       new THREE.Vector2(0.095, 0.035),
@@ -2827,12 +3552,10 @@ export function createBicycleRig(
     capCrown.castShadow = true;
     headGroup.add(capCrown);
 
-    // Top cap button
     const capButton = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), helmetMat);
     capButton.position.set(0, 0.125, 0.014);
     headGroup.add(capButton);
 
-    // Sculpted Flat-Brim Peak (ExtrudeGeometry arc forward toward -Z)
     const brimShape = new THREE.Shape();
     brimShape.moveTo(-0.086, 0);
     brimShape.quadraticCurveTo(-0.09, -0.098, 0, -0.114);
@@ -2851,7 +3574,6 @@ export function createBicycleRig(
     capBrim.castShadow = true;
     headGroup.add(capBrim);
 
-    // Front embroidered emblem on cap crown
     const capLogoTex = createCapLogoTexture(
       rider.helmetColor === '#151922' ? '#38bdf8' : '#f59e0b'
     );
@@ -2871,7 +3593,6 @@ export function createBicycleRig(
     capBadge.position.set(0, 0.066, -0.098);
     headGroup.add(capBadge);
 
-    // Sleek dark sport wrap sunglasses on street rider
     const shadeLens = new THREE.Mesh(
       new THREE.CylinderGeometry(0.088, 0.088, 0.022, 16, 1, true, Math.PI * 0.77, Math.PI * 0.46),
       visorMat
@@ -2879,19 +3600,46 @@ export function createBicycleRig(
     shadeLens.position.set(0, 0.012, -0.004);
     headGroup.add(shadeLens);
   } else {
-    // Sculpted Modern Enduro / Aero / Full-Face Helmet + Wrap Goggles + Y-Chin Straps
+    // Sleek Two-Layer Aero/Enduro Pro Cycling Helmet (Dark Inner EPS Foam + Sculpted Grooved Outer Polycarbonate Shell)
     const shellScaleZ = rider.helmetStyle === 'aero' ? 1.28 : 1.16;
-    const helmetShell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.102, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      helmetMat
+
+    // Inner dark EPS foam liner visible inside carved aero vent grooves
+    const epsLiner = new THREE.Mesh(
+      new THREE.SphereGeometry(0.097, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.57),
+      carbonMat
     );
+    epsLiner.position.set(0, 0.021, 0.008);
+    epsLiner.rotation.x = -0.1;
+    epsLiner.scale.set(0.955, 0.92, shellScaleZ * 0.985);
+    headGroup.add(epsLiner);
+
+    // Outer polycarbonate helmet shell with real recessed longitudinal aero vent channels!
+    const shellGeo = new THREE.SphereGeometry(0.104, 30, 18, 0, Math.PI * 2, 0, Math.PI * 0.57);
+    const sPos = shellGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      const sx = sPos.getX(i);
+      const sy = sPos.getY(i);
+      const sz = sPos.getZ(i);
+      if (sy > 0.028) {
+        // Carve 4 sleek longitudinal aero vent grooves along X bands
+        const absX = Math.abs(sx);
+        const ventBand1 = Math.exp(-Math.pow((absX - 0.026) / 0.01, 2));
+        const ventBand2 = Math.exp(-Math.pow((absX - 0.058) / 0.009, 2));
+        const groove = (ventBand1 + ventBand2) * 0.009;
+        const rLen = Math.hypot(sx, sy, sz) || 1;
+        const scaleR = (rLen - groove) / rLen;
+        sPos.setXYZ(i, sx * scaleR, sy * scaleR, sz * scaleR);
+      }
+    }
+    shellGeo.computeVertexNormals();
+    const helmetShell = new THREE.Mesh(shellGeo, helmetMat);
     helmetShell.position.set(0, 0.022, 0.008);
     helmetShell.rotation.x = -0.1;
     helmetShell.scale.set(0.96, 0.94, shellScaleZ);
     helmetShell.castShadow = true;
     headGroup.add(helmetShell);
 
-    // Sleek lower rear occipital cradle & vents
+    // Sleek lower rear occipital cradle & adjustment dial
     const rearCradle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.088, 0.072, 0.044, 16, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
       carbonMat
@@ -2899,13 +3647,7 @@ export function createBicycleRig(
     rearCradle.position.set(0, -0.012, 0.022);
     headGroup.add(rearCradle);
 
-    for (const vx of [-0.036, 0, 0.036]) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.015, 0.135), carbonMat);
-      vent.position.set(vx, 0.095, 0.012);
-      headGroup.add(vent);
-    }
-
-    // Y-chin helmet strap webbing
+    // Y-chin helmet strap webbing + side buckle clasp
     for (const side of [-1, 1] as const) {
       headGroup.add(
         makeTubeBetween(
@@ -2920,7 +3662,6 @@ export function createBicycleRig(
     }
 
     if (rider.helmetStyle === 'enduro' || rider.helmetStyle === 'fullface') {
-      // Sculpted beveled moto/MTB peak visor
       const peakShape = new THREE.Shape();
       peakShape.moveTo(-0.082, 0);
       peakShape.quadraticCurveTo(-0.072, -0.084, 0, -0.098);
@@ -2943,7 +3684,6 @@ export function createBicycleRig(
     }
 
     if (rider.helmetStyle === 'fullface') {
-      // Full-face reinforced chin guard + front breath intake grille
       const chinbar = new THREE.Mesh(
         new THREE.TorusGeometry(0.092, 0.019, 10, 20, Math.PI),
         helmetMat
@@ -2954,12 +3694,16 @@ export function createBicycleRig(
       chinbar.castShadow = true;
       headGroup.add(chinbar);
 
-      const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.026, 0.028), carbonMat);
-      chinVent.position.set(0, -0.048, -0.106);
+      const chinVent = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.026, 0.026, 0.044, 10),
+        carbonMat
+      );
+      chinVent.rotation.z = Math.PI / 2;
+      chinVent.position.set(0, -0.048, -0.104);
       headGroup.add(chinVent);
     }
 
-    // Wrap-around Curved MTB Goggles / Aero Cycling Shield + Elastic Goggle Strap
+    // Wrap-around Curved MTB Goggles / Aero Cycling Shield
     const goggleGlassMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(rider.visorColor),
       metalness: 0.45,
@@ -3014,14 +3758,22 @@ export function createBicycleRig(
   const isStandardKit = !chestSkin;
   const padMat = new THREE.MeshStandardMaterial({
     color: 0x18181b,
-    roughness: 0.76,
-    metalness: 0.08,
+    normalMap: carbonNormalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.72,
+    metalness: 0.12,
   });
   const gloveMat =
     chestSkin === 'spiderman'
       ? new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 })
       : isStandardKit
-      ? padMat
+      ? new THREE.MeshStandardMaterial({
+          color: 0x14171f,
+          normalMap: leatherNormalMap,
+          normalScale: new THREE.Vector2(0.5, 0.5),
+          roughness: 0.62,
+          metalness: 0.06,
+        })
       : armSkinMat;
 
   for (const side of [-1, 1] as const) {
@@ -3036,10 +3788,10 @@ export function createBicycleRig(
     riderTorso.add(shoulderPivot);
 
     const deltoid = new THREE.Mesh(
-      new THREE.SphereGeometry(0.055 * armScale, 14, 10),
+      new THREE.SphereGeometry(0.056 * armScale, 14, 10),
       isHulkChest ? armSkinMat : jerseyMat
     );
-    deltoid.scale.set(0.95, 1.05, 1.0);
+    deltoid.scale.set(0.95, 1.08, 1.0);
     shoulderPivot.add(deltoid);
 
     // Exact grip position in tiltGroup -> converted into riderTorso space
@@ -3070,23 +3822,33 @@ export function createBicycleRig(
       hasLongSleeves ? 1.0 : chestSkin === 'vaquero' ? 0.65 : 0.56
     );
 
-    // Draped sleeve + bicep/tricep (or full Hulk bare green arm / hero long sleeves)
+    // Draped sculpted sleeve + anatomical bicep/tricep bulge
     const upperSleeveMat = isHulkChest ? armSkinMat : jerseyMat;
-    const sleeveMesh = makeTaperedSegment(
+    const sleeveMesh = makeSculptedLimbBetween(
       new THREE.Vector3(0, 0, 0),
       relSleeveEnd,
-      0.056 * armScale,
-      (hasLongSleeves ? 0.043 : 0.051) * armScale,
-      upperSleeveMat
+      [
+        [0.0, 0.056 * armScale],
+        [0.35, 0.055 * armScale],
+        [0.85, (hasLongSleeves ? 0.048 : 0.052) * armScale],
+        [1.0, (hasLongSleeves ? 0.042 : 0.051) * armScale],
+      ],
+      upperSleeveMat,
+      12
     );
     shoulderPivot.add(sleeveMesh);
     if (!hasLongSleeves) {
-      const bicepMesh = makeTaperedSegment(
+      const bicepMesh = makeSculptedLimbBetween(
         relSleeveEnd,
         relElbow,
-        0.042 * armScale,
-        0.036 * armScale,
-        armSkinMat
+        [
+          [0.0, 0.044 * armScale],
+          [0.42, 0.047 * armScale],
+          [0.82, 0.039 * armScale],
+          [1.0, 0.036 * armScale],
+        ],
+        armSkinMat,
+        12
       );
       shoulderPivot.add(bicepMesh);
     }
@@ -3104,12 +3866,19 @@ export function createBicycleRig(
 
     const relWrist = wrist.clone().sub(elbow);
     const forearmMat = hasLongSleeves ? spiderSleeveBlueMat : armSkinMat;
-    const forearmMesh = makeTaperedSegment(
+    // Anatomical sculpted forearm (thick brachioradialis belly near elbow tapering down to wrist)
+    const forearmMesh = makeSculptedLimbBetween(
       new THREE.Vector3(0, 0, 0),
       relWrist,
-      0.038 * armScale,
-      0.025 * armScale,
-      forearmMat
+      [
+        [0.0, 0.037 * armScale],
+        [0.24, 0.043 * armScale],
+        [0.58, 0.033 * armScale],
+        [0.88, 0.026 * armScale],
+        [1.0, 0.024 * armScale],
+      ],
+      forearmMat,
+      12
     );
     forearmPivot.add(forearmMesh);
 
@@ -3117,8 +3886,8 @@ export function createBicycleRig(
       const padCuff = makeTaperedSegment(
         new THREE.Vector3(0, 0, 0),
         relWrist.clone().multiplyScalar(0.28),
-        0.041,
-        0.037,
+        0.042,
+        0.038,
         padMat,
         false
       );
@@ -3259,13 +4028,25 @@ export function createBicycleRig(
     const upperLegMat = shortsMat;
     const lowerLegMat = hasFullPants ? shortsMat : legSkinMat;
 
-    // Upper thigh (shorts or full pants)
-    const shortsLeg = makeTaperedSegment(
+    // Upper thigh (sculpted shorts or full pants with natural hem transition)
+    const shortsLeg = makeSculptedLimbBetween(
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(0, -thighLen * (hasFullPants ? 0.96 : 0.72), 0),
-      0.072 * legBulk,
-      (hasFullPants ? 0.052 : 0.066) * legBulk,
+      hasFullPants
+        ? [
+            [0.0, 0.074 * legBulk],
+            [0.45, 0.064 * legBulk],
+            [0.85, 0.052 * legBulk],
+            [1.0, 0.048 * legBulk],
+          ]
+        : [
+            [0.0, 0.076 * legBulk],
+            [0.42, 0.071 * legBulk],
+            [0.86, 0.068 * legBulk],
+            [1.0, 0.072 * legBulk],
+          ],
       upperLegMat,
+      14,
       true
     );
     const lowerThigh = makeTaperedSegment(
@@ -3287,8 +4068,8 @@ export function createBicycleRig(
       const redStripe = makeTaperedSegment(
         new THREE.Vector3(Math.sign(sideX) * 0.052, -0.04, 0),
         new THREE.Vector3(Math.sign(sideX) * 0.046, -thighLen * 0.85, 0),
-        0.015,
-        0.012,
+        0.014,
+        0.011,
         new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 }),
         false
       );
@@ -3343,7 +4124,7 @@ export function createBicycleRig(
         new THREE.Vector3(0, -shinLen, 0),
         0.037 * legBulk,
         0.031 * legBulk,
-        shoeSoleMat,
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.76 }),
         false
       );
       const sockStripe = new THREE.Mesh(
@@ -3379,10 +4160,21 @@ export function createBicycleRig(
         ankleGroup.add(toe);
       }
     } else if (!isTallBoot) {
-      // White shoelace bars on top of sneaker vamp
+      // Padded ankle collar + athletic sneaker lace bars
+      const collarCuff = new THREE.Mesh(
+        new THREE.TorusGeometry(0.041, 0.011, 7, 14),
+        shoeMat
+      );
+      collarCuff.rotation.x = Math.PI / 2;
+      collarCuff.scale.set(0.95, 1.28, 1);
+      collarCuff.position.set(0, 0.022, 0.006);
+      ankleGroup.add(collarCuff);
+
+      const laceMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
       for (let l = 0; l < 3; l++) {
-        const lace = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.008, 0.01), shoeSoleMat);
-        lace.position.set(0, 0.025 + l * 0.006, -0.088 + l * 0.02);
+        const lace = new THREE.Mesh(new THREE.CapsuleGeometry(0.004, 0.036, 3, 6), laceMat);
+        lace.rotation.z = Math.PI / 2;
+        lace.position.set(0, 0.027 + l * 0.006, -0.088 + l * 0.02);
         ankleGroup.add(lace);
       }
     } else if (shoesSkin === 'vaquero') {

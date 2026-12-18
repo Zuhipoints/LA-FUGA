@@ -10,6 +10,7 @@ import {
   LogOut,
   Play,
   Plus,
+  RefreshCw,
   Sliders,
   Trophy,
   Users,
@@ -70,6 +71,11 @@ interface MainMenuOverlayProps {
   onOpenMods: () => void;
   streakStatus: DailyStreakStatus;
   onOpenDailyStreak: () => void;
+  onRefreshRooms?: () => void;
+  refreshingRooms?: boolean;
+  onOpenRankingTab?: () => void;
+  onRefreshLeaderboard?: () => void;
+  refreshingLeaderboard?: boolean;
 }
 
 type MenuTab = 'play' | 'ranking';
@@ -145,6 +151,11 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
   onOpenMods,
   streakStatus,
   onOpenDailyStreak,
+  onRefreshRooms,
+  refreshingRooms = false,
+  onOpenRankingTab,
+  onRefreshLeaderboard,
+  refreshingLeaderboard = false,
 }) => {
   const [activeTab, setActiveTab] = useState<MenuTab>('play');
 
@@ -173,6 +184,9 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
   const handleSelectTab = (tab: MenuTab) => {
     if (inMatchLock && tab !== 'play') return;
     setActiveTab(tab);
+    if (tab === 'ranking') {
+      onOpenRankingTab?.();
+    }
   };
 
   return (
@@ -538,6 +552,8 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                     onSwitchLobbyTeam={onSwitchLobbyTeam}
                     onPayAndReady={onPayAndReady}
                     onLeaveRoom={onLeaveRoom}
+                    onRefreshRooms={onRefreshRooms}
+                    refreshingRooms={refreshingRooms}
                   />
                 )}
               </div>
@@ -545,11 +561,29 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
           ) : (
             /* RANKING LEADERBOARD VIEW */
             <div className="flex flex-col flex-1 min-h-0">
-              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-display font-semibold uppercase tracking-[0.14em] text-white">
                   Top 10 Circuito
                 </span>
-                <span className="text-[11px] font-mono text-amber-400 tabular-nums">3.4 KM</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono text-amber-400 tabular-nums">3.4 KM</span>
+                  {onRefreshLeaderboard && isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={onRefreshLeaderboard}
+                      disabled={refreshingLeaderboard}
+                      title="Actualizar tabla de récords"
+                      className="px-2 py-0.5 bg-white/[0.04] hover:bg-white/[0.1] border border-white/12 text-[11px] text-slate-200 flex items-center gap-1 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 text-amber-400 ${
+                          refreshingLeaderboard ? 'animate-spin' : ''
+                        }`}
+                      />
+                      Actualizar
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="p-4 overflow-y-auto space-y-2 flex-1">

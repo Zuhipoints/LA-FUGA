@@ -157,6 +157,7 @@ interface RemoteRigEntry {
   spin360Angle: number;
   lastCanThrowSeq: number;
   lastBananaSeq: number;
+  lastRxTime: number;
 }
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {
@@ -355,6 +356,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     scene: THREE.Scene;
     renderer: THREE.WebGLRenderer;
     composer: EffectComposer | null;
+    composerAutoDisabled: boolean;
     camera: THREE.PerspectiveCamera;
     sunLight: THREE.DirectionalLight;
     hemiLight: THREE.HemisphereLight;
@@ -409,10 +411,14 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       }
     })();
 
+    const isMobileOrTablet =
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints > 0 && window.innerWidth <= 1180);
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !isSoftwareGl && !isMobileOrTablet,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -424,7 +430,12 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = initialLight.exposure;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
+    const targetPixelRatio = isSoftwareGl
+      ? 1
+      : isMobileOrTablet
+      ? Math.min(window.devicePixelRatio, 1.15)
+      : Math.min(window.devicePixelRatio, 1.35);
+    renderer.setPixelRatio(targetPixelRatio);
     const initW = container.clientWidth || window.innerWidth;
     const initH = container.clientHeight || window.innerHeight;
     renderer.setSize(initW, initH);
@@ -509,15 +520,16 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     const sunLight = new THREE.DirectionalLight(initialLight.sunColor, initialLight.sunIntensity);
     sunLight.position.set(...initialLight.sunPos);
     sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.set(isSoftwareGl ? 1024 : 2048, isSoftwareGl ? 1024 : 2048);
+    const shadowRes = isSoftwareGl ? 1024 : isMobileOrTablet ? 1024 : 1536;
+    sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     sunLight.shadow.camera.near = 5;
     sunLight.shadow.camera.far = 290;
-    const d = 58;
+    const d = 54;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.radius = 2.4;
+    sunLight.shadow.radius = isMobileOrTablet ? 1.5 : 2.1;
     sunLight.shadow.bias = -0.0004;
     sunLight.shadow.normalBias = 0.025;
     scene.add(sunLight);
@@ -528,22 +540,23 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     scene.add(rimLight);
 
     let composer: EffectComposer | null = null;
-    if (!isSoftwareGl) {
+    if (!isSoftwareGl && !isMobileOrTablet) {
       composer = new EffectComposer(renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+      composer.setPixelRatio(targetPixelRatio);
       composer.setSize(initW, initH);
       composer.addPass(new RenderPass(scene, camera));
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(initW, initH),
-        0.2,
-        0.55,
+        0.18,
+        0.52,
         0.88
       );
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
     }
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const rawMaxAniso = renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = isMobileOrTablet ? Math.min(4, rawMaxAniso) : Math.min(8, rawMaxAniso);
     const textures = createProceduralTextures(maxAniso);
 
     const bikeRig = createBicycleRig(textures.contactShadowMap, loadoutRef.current);
@@ -735,6 +748,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       scene,
       renderer,
       composer,
+      composerAutoDisabled: false,
       camera,
       sunLight,
       hemiLight,
@@ -847,6 +861,13 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
     let disposed = false;
     let lastHudEmit = 0;
     let lastNetEmit = 0;
+    let lastNetX = Number.NaN;
+    let lastNetZ = Number.NaN;
+    let lastNetSpeed = 0;
+    let lastNetCheckpoint = -1;
+    let emaFrameMs = 16.6;
+    let perfSamples = 0;
+    let lastPerfNow = performance.now();
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -867,6 +888,14 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
 
     function tick() {
       if (disposed) return;
+      const nowPerf = performance.now();
+      const rawFrameMs = nowPerf - lastPerfNow;
+      lastPerfNow = nowPerf;
+      if (rawFrameMs > 2 && rawFrameMs < 180) {
+        emaFrameMs = emaFrameMs * 0.92 + rawFrameMs * 0.08;
+        perfSamples += 1;
+      }
+
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
       const refs = sceneRefs.current;
@@ -942,6 +971,10 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       const emitSyncSnapshot = () => {
         if (!matchIdRef.current || st.circuitFinished) return;
         lastNetEmit = elapsed;
+        lastNetX = st.x;
+        lastNetZ = st.z;
+        lastNetSpeed = st.speed;
+        lastNetCheckpoint = st.currentCheckpointIndex;
         onLivePositionSyncRef.current?.({
           x: st.x,
           y: st.y + st.jumpHeight,
@@ -1179,18 +1212,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         st.washoutMeter = 0;
         st.crashTimer = 0;
         st.crashReason = null;
-        if (!menuOpen && countdownLock && matchIdRef.current && elapsed - lastNetEmit > 0.65) {
-          lastNetEmit = elapsed;
-          onLivePositionSyncRef.current?.({
-            x: st.x,
-            y: st.y,
-            z: st.z,
-            heading: st.heading,
-            pitchAngle: st.pitchAngle,
-            speed: 0,
-            checkpointIndex: st.currentCheckpointIndex,
-          });
-        }
+        // Bikes remain fixed on their grid slots during countdown; skip stationary telemetry writes.
         if (menuOpen) {
           // Subtle sunlit dust drift rising behind the rear tire in the main menu showcase
           refs.dustEmitAccum += dt * 4.2;
@@ -1580,8 +1602,18 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           }
         }
 
-        if (matchIdRef.current && !st.circuitFinished && elapsed - lastNetEmit > 0.22) {
-          emitSyncSnapshot();
+        if (matchIdRef.current && !st.circuitFinished && elapsed - lastNetEmit > 0.6) {
+          const movedSq =
+            Number.isFinite(lastNetX) && Number.isFinite(lastNetZ)
+              ? (st.x - lastNetX) * (st.x - lastNetX) + (st.z - lastNetZ) * (st.z - lastNetZ)
+              : 999;
+          const speedChanged = Math.abs(st.speed - lastNetSpeed) > 0.45;
+          const checkpointChanged = st.currentCheckpointIndex !== lastNetCheckpoint;
+          if (movedSq > 0.06 || speedChanged || checkpointChanged || st.elbowSide !== 0 || st.spin360Timer > 0) {
+            emitSyncSnapshot();
+          } else {
+            lastNetEmit = elapsed;
+          }
         }
 
         audioEngine.update(
@@ -1837,9 +1869,18 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
             spin360Angle: 0,
             lastCanThrowSeq: rp.canThrowSeq ?? 0,
             lastBananaSeq: rp.bananaSeq ?? 0,
+            lastRxTime: elapsed,
           };
           refs.remoteRigs.set(rp.uid, entry);
         } else {
+          if (
+            Math.abs(rp.x - entry.targetX) > 0.01 ||
+            Math.abs(rp.z - entry.targetZ) > 0.01 ||
+            Math.abs(rp.speed - entry.targetSpeed) > 0.05 ||
+            Math.abs(rp.heading - entry.targetHeading) > 0.005
+          ) {
+            entry.lastRxTime = elapsed;
+          }
           entry.targetX = rp.x;
           entry.targetY = rp.y;
           entry.targetZ = rp.z;
@@ -1982,9 +2023,12 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
           entry.spin360Angle = 0;
         }
 
-        entry.curX = THREE.MathUtils.damp(entry.curX, entry.targetX, 9, dt);
+        const extrapDt = Math.abs(entry.targetSpeed) > 0.35 ? Math.min(0.42, Math.max(0, elapsed - entry.lastRxTime)) : 0;
+        const predTargetX = entry.targetX - Math.sin(entry.targetHeading) * entry.targetSpeed * extrapDt;
+        const predTargetZ = entry.targetZ - Math.cos(entry.targetHeading) * entry.targetSpeed * extrapDt;
+        entry.curX = THREE.MathUtils.damp(entry.curX, predTargetX, 9, dt);
         entry.curY = THREE.MathUtils.damp(entry.curY, entry.targetY, 10, dt);
-        entry.curZ = THREE.MathUtils.damp(entry.curZ, entry.targetZ, 9, dt);
+        entry.curZ = THREE.MathUtils.damp(entry.curZ, predTargetZ, 9, dt);
         entry.curHeading = dampAngle(entry.curHeading, entry.targetHeading, 9, dt);
         entry.curPitch = THREE.MathUtils.damp(entry.curPitch, entry.targetPitch, 8, dt);
 
@@ -2041,6 +2085,7 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
       const riderWorldY = st.y + st.jumpHeight;
       const sunPreset = LIGHTING_PRESETS[timeOfDayRef.current];
       refs.skyDome.update(elapsed, st.x, st.z, timeOfDayRef.current);
+      refs.builtCity?.updateEnvironment(elapsed, timeOfDayRef.current);
       refs.sunLight.position.set(
         st.x + sunPreset.sunPos[0],
         riderWorldY + sunPreset.sunPos[1],
@@ -2237,7 +2282,11 @@ export const BikeWorldCanvas: React.FC<BikeWorldCanvasProps> = ({
         camera.updateProjectionMatrix();
       }
 
-      if (composer && !isSoftwareGl) {
+      if (composer && !isSoftwareGl && !refs.composerAutoDisabled && perfSamples > 90 && emaFrameMs > 24.5) {
+        refs.composerAutoDisabled = true;
+      }
+
+      if (composer && !isSoftwareGl && !refs.composerAutoDisabled) {
         composer.render();
       } else {
         renderer.render(scene, camera);
